@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use deskix_core::PROTOCOL_VERSION;
+use deskix_lib::PROTOCOL_VERSION;
 use tracing::info;
 
 #[derive(Parser)]

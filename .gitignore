@@ -1,7 +1,7 @@
 /target
-/web/node_modules
-/web/.svelte-kit
-/web/build
+/src/web/node_modules
+/src/web/.svelte-kit
+/src/web/build
 *.db
 *.db-wal
 *.db-shm

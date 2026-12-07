@@ -4,7 +4,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
     routing::get,
 };
-use deskix_core::{HealthStatus, PROTOCOL_VERSION};
+use deskix_lib::{HealthStatus, PROTOCOL_VERSION};
 use rust_embed::Embed;
 use std::net::SocketAddr;
 use tracing::info;

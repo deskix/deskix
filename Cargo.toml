@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/deskix-core",
-    "crates/deskix-server",
-    "crates/deskix-node",
+    "src/sys/lib",
+    "src/sys/server",
+    "src/sys/node",
 ]
 
 [workspace.package]
