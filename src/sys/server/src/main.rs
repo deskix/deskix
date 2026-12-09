@@ -61,7 +61,7 @@ async fn static_handler(uri: Uri) -> Response {
         Some(index) => Html(index.data).into_response(),
         None => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            "Frontend build missing. Run `npm run build` inside web/.",
+            "Frontend build missing. Run `npm run build` inside web/",
         )
             .into_response(),
     }

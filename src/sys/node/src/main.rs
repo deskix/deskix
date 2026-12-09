@@ -3,7 +3,7 @@ use deskix_lib::PROTOCOL_VERSION;
 use tracing::info;
 
 #[derive(Parser)]
-#[command(name = "deskix", about = "Deskix endpoint enrollment & node agent")]
+#[command(name = "dnode", about = "Deskix node CLI")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -11,13 +11,13 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Enroll this NixOS machine with a Deskix control plane
-    Enroll {
+    /// Bind this NixOS machine to the server
+    Bind {
         #[arg(long)]
         server: String,
     },
-    /// Run the persistent Deskix node daemon
-    Agent {
+    /// Run the Deskix service daemon
+    Service {
         #[arg(long, default_value = "/etc/deskix/node.json")]
         config: String,
     },
@@ -29,11 +29,11 @@ async fn main() {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Enroll { server } => {
-            info!(protocol = PROTOCOL_VERSION, %server, "Enroll stub ready (Slice 1)");
+        Commands::Bind { server } => {
+            info!(protocol = PROTOCOL_VERSION, %server, "Bind stub ready (Slice 1)");
         }
-        Commands::Agent { config } => {
-            info!(protocol = PROTOCOL_VERSION, %config, "Agent daemon stub ready (Slice 1)");
+        Commands::Service { config } => {
+            info!(protocol = PROTOCOL_VERSION, %config, "Service daemon stub ready (Slice 1)");
         }
     }
 }

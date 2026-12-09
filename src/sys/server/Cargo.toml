@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "dserver"
+path = "src/main.rs"
+
 [dependencies]
 deskix-lib = { path = "../lib" }
 axum = { version = "0.8", features = ["ws"] }
