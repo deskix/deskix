@@ -1,9 +1,14 @@
+mod bind;
+mod config;
+mod service;
+mod telemetry;
+
 use clap::{Parser, Subcommand};
-use deskix_lib::PROTOCOL_VERSION;
-use tracing::info;
+use std::path::PathBuf;
+use tracing::error;
 
 #[derive(Parser)]
-#[command(name = "dnode", about = "Deskix node CLI")]
+#[command(name = "dnode", about = "Deskix node CLI & background service")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -11,29 +16,35 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Bind this NixOS machine to the server
+    /// Bind this NixOS machine to a Deskix control plane
     Bind {
         #[arg(long)]
         server: String,
+        #[arg(long, default_value = "/var/lib/deskix")]
+        data_dir: PathBuf,
     },
     /// Run the Deskix service daemon
     Service {
-        #[arg(long, default_value = "/etc/deskix/node.json")]
-        config: String,
+        #[arg(long, default_value = "/var/lib/deskix")]
+        data_dir: PathBuf,
     },
 }
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt::init();
+    tracing_subscriber::fmt()
+        .with_env_filter("deskix_node=info")
+        .init();
+
     let cli = Cli::parse();
 
-    match cli.command {
-        Commands::Bind { server } => {
-            info!(protocol = PROTOCOL_VERSION, %server, "Bind stub ready (Slice 1)");
-        }
-        Commands::Service { config } => {
-            info!(protocol = PROTOCOL_VERSION, %config, "Service daemon stub ready (Slice 1)");
-        }
+    let res = match cli.command {
+        Commands::Bind { server, data_dir } => bind::run_bind(&server, &data_dir).await,
+        Commands::Service { data_dir } => service::run_service(&data_dir).await,
+    };
+
+    if let Err(err) = res {
+        error!("{err}");
+        std::process::exit(1);
     }
 }

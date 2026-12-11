@@ -75,3 +75,40 @@ pub enum NodeMessage {
     Heartbeat(NodeTelemetry),
     Ping,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingBindingView {
+    pub id: String,
+    pub bind_code: String,
+    pub hostname: String,
+    pub public_key: String,
+    pub hardware: HardwareSummary,
+    pub expires_at: i64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApproveBindRequest {
+    pub group_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeView {
+    pub id: String,
+    pub hostname: String,
+    pub group_id: String,
+    pub public_key: String,
+    pub hardware: HardwareSummary,
+    pub current_store_path: String,
+    pub desired_store_path: String,
+    pub status: String,
+    pub last_seen: Option<i64>,
+    pub telemetry: NodeTelemetry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupView {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+}
