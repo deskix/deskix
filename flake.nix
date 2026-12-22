@@ -33,6 +33,8 @@
         inherit dnode;
       };
 
+      nixosModules.default = ./src/nix/module.nix;
+
       nixosConfigurations.nixvm = nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [
