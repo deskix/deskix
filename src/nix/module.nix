@@ -94,9 +94,15 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
+      path = [
+        config.nix.package
+        pkgs.systemd
+        pkgs.coreutils
+      ];
       unitConfig.ConditionPathExists = "${cfg.dataDir}/node.json";
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/dnode service --data-dir ${cfg.dataDir}";
+        KillMode = "process";
         Restart = "always";
         RestartSec = "5s";
       };

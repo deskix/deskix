@@ -51,6 +51,12 @@ pub struct ScopeQuery {
     pub scope_id: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+pub struct RollbackNodeRequest {
+    #[serde(default)]
+    pub generation_id: Option<String>,
+}
+
 pub async fn health_handler() -> Json<HealthStatus> {
     Json(HealthStatus {
         status: "ok".to_string(),
@@ -464,6 +470,102 @@ pub async fn update_node_policy(
         .record_audit("admin", "node.policy_update", &id, "")
         .await;
     Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn rollback_node(
+    State(state): State<AppState>,
+    Path(node_id): Path<String>,
+    body: Option<Json<RollbackNodeRequest>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let node_row = sqlx::query("SELECT group_id, current_store_path FROM nodes WHERE id = ?")
+        .bind(&node_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "node not found".into()))?;
+
+    let group_id: String = node_row.get("group_id");
+    let current_store_path: String = node_row.get("current_store_path");
+    let requested_gen = body.and_then(|Json(b)| b.generation_id);
+
+    let gen_row = if let Some(ref gen_id) = requested_gen {
+        sqlx::query(
+            "SELECT id, store_path, closure_signature, status
+             FROM generations
+             WHERE id = ?
+               AND ((target_type = 'node' AND target_id = ?)
+                    OR (target_type = 'group' AND target_id = ?))
+               AND status IN ('ready', 'deployed', 'rolled_back')
+               AND store_path != ''
+               AND closure_signature != ''",
+        )
+        .bind(gen_id)
+        .bind(&node_id)
+        .bind(&group_id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                "rollback target generation not found or not deployable for this node".into(),
+            )
+        })?
+    } else {
+        sqlx::query(
+            "SELECT id, store_path, closure_signature, status
+             FROM generations
+             WHERE ((target_type = 'node' AND target_id = ?)
+                    OR (target_type = 'group' AND target_id = ?))
+               AND status IN ('deployed', 'ready')
+               AND store_path != ''
+               AND store_path != ?
+               AND closure_signature != ''
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(&node_id)
+        .bind(&group_id)
+        .bind(&current_store_path)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::NOT_FOUND,
+                "no previous deployable generation found for this node".into(),
+            )
+        })?
+    };
+
+    let gen_id: String = gen_row.get("id");
+    let store_path: String = gen_row.get("store_path");
+    let closure_signature: String = gen_row.get("closure_signature");
+
+    index_closure(&state, &store_path)
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let notified = dispatch_deploy(
+        &state,
+        &gen_id,
+        "node",
+        &node_id,
+        &store_path,
+        &closure_signature,
+    )
+    .await;
+
+    state
+        .record_audit(
+            "admin",
+            "node.rollback_trigger",
+            &node_id,
+            &format!("{gen_id} -> {store_path}"),
+        )
+        .await;
+
+    Ok(Json(serde_json::json!({
+        "generation_id": gen_id,
+        "store_path": store_path,
+        "notified_nodes": notified,
+    })))
 }
 
 pub async fn delete_node(

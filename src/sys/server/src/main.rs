@@ -28,7 +28,10 @@ struct WebAssets;
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
-        .with_env_filter("deskix_server=debug,tower_http=info")
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "dserver=info,tower_http=info".into()),
+        )
         .init();
 
     let db_path = std::env::var("DESKIX_DB").unwrap_or_else(|_| "deskix.db".to_string());
@@ -106,6 +109,7 @@ async fn main() {
         .route("/api/nodes", get(routes::list_nodes))
         .route("/api/nodes/{id}", get(routes::get_node).delete(routes::delete_node))
         .route("/api/nodes/{id}/policy", put(routes::update_node_policy))
+        .route("/api/nodes/{id}/rollback", post(routes::rollback_node))
         .route("/api/groups", get(routes::list_groups).post(routes::create_group))
         .route("/api/groups/{id}", get(routes::get_group))
         .route("/api/groups/{id}/policy", put(routes::update_group_policy))

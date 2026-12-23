@@ -86,18 +86,44 @@ pub async fn run_bind(server: &str, data_dir: &Path) -> Result<(), String> {
                         server_url: server_url.clone(),
                         node_id: node_id.clone(),
                         group_id,
+                        signing_pub: poll.signing_pub.unwrap_or_default(),
+                        cache_pub: poll.cache_pub.unwrap_or_default(),
+                        cache_token: poll.cache_token.unwrap_or_default(),
                     },
                 )?;
 
                 info!(%node_id, "Node bound successfully!");
-                println!(
-                    "Node bound! Run `dnode service --data-dir {}` to start streaming.",
-                    data_dir.display()
-                );
+                if data_dir == Path::new("/var/lib/deskix") && try_start_systemd_service() {
+                    println!("Node bound! Started deskix-node.service.");
+                } else {
+                    println!(
+                        "Node bound! Run `dnode service --data-dir {}` to start streaming.",
+                        data_dir.display()
+                    );
+                }
                 return Ok(());
             }
             BindStatus::Rejected => return Err("bind request was rejected by administrator".into()),
             BindStatus::Expired => return Err("bind request expired (10m timeout)".into()),
         }
     }
+}
+
+fn try_start_systemd_service() -> bool {
+    let has_unit = std::process::Command::new("systemctl")
+        .args(["cat", "deskix-node.service"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !has_unit {
+        return false;
+    }
+
+    std::process::Command::new("systemctl")
+        .args(["start", "deskix-node.service"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }

@@ -144,6 +144,59 @@ pub async fn push_secrets_to_node(state: &AppState, node_id: &str, send_if_empty
     }
 }
 
+pub async fn push_desired_generation_if_needed(state: &AppState, node_id: &str) {
+    let Some(node_row) =
+        sqlx::query("SELECT current_store_path, desired_store_path FROM nodes WHERE id = ?")
+            .bind(node_id)
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+    else {
+        return;
+    };
+
+    let current: String = node_row.get("current_store_path");
+    let desired: String = node_row.get("desired_store_path");
+    if desired.is_empty() || desired == current {
+        return;
+    }
+
+    let Some(gen_row) = sqlx::query(
+        "SELECT id, closure_signature FROM generations
+         WHERE store_path = ? AND status IN ('ready', 'deployed') AND closure_signature != ''
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(&desired)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten() else {
+        return;
+    };
+
+    let generation_id: String = gen_row.get("id");
+    let signature: String = gen_row.get("closure_signature");
+    let cache_url = std::env::var("DESKIX_CACHE_URL")
+        .unwrap_or_else(|_| "http://10.0.2.2:8080/cache".to_string());
+
+    let tx = {
+        let live = state.live_nodes.read().await;
+        live.get(node_id).cloned()
+    };
+    if let Some(tx) = tx {
+        let _ = tx
+            .send(ServerMessage::DeployCommand {
+                generation_id,
+                store_path: desired,
+                signature,
+                reboot_required: false,
+                cache_url,
+            })
+            .await;
+    }
+}
+
 pub async fn push_secrets_for_scope(state: &AppState, scope_type: &str, scope_id: &str) {
     match scope_type {
         "node" => push_secrets_to_node(state, scope_id, true).await,
@@ -256,6 +309,7 @@ async fn handle_node_socket(socket: WebSocket, state: AppState) {
         .await;
 
     push_secrets_to_node(&state, &node_id, false).await;
+    push_desired_generation_if_needed(&state, &node_id).await;
 
     info!(%node_id, "node connected over WebSocket");
 
@@ -324,8 +378,9 @@ async fn handle_node_socket(socket: WebSocket, state: AppState) {
                                 .execute(&state.db)
                                 .await;
                                 let _ = sqlx::query(
-                                    "UPDATE nodes SET current_store_path = ? WHERE id = ?"
+                                    "UPDATE nodes SET current_store_path = ?, desired_store_path = ? WHERE id = ?"
                                 )
+                                .bind(&reverted_store_path)
                                 .bind(&reverted_store_path)
                                 .bind(&node_id)
                                 .execute(&state.db)
