@@ -7,3 +7,5 @@
 *.db-shm
 *.qcow2
 .env
+AGENTS.md
+deskix-data/

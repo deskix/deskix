@@ -442,9 +442,14 @@ name = "deskix-server"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "deskix-lib",
+ "ed25519-dalek",
  "futures-util",
+ "getrandom 0.4.4",
+ "hex",
  "mime_guess",
+ "ring",
  "rust-embed",
  "serde",
  "serde_json",

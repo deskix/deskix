@@ -1,3 +1,6 @@
+mod builder;
+mod cache;
+mod keys;
 mod routes;
 mod state;
 mod ws;
@@ -6,13 +9,17 @@ use axum::{
     Router,
     http::{StatusCode, Uri, header},
     response::{Html, IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
 };
+use keys::ServerKeys;
 use rust_embed::Embed;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::{
+    Row,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+};
 use state::AppState;
-use std::net::SocketAddr;
-use tracing::info;
+use std::{net::SocketAddr, path::PathBuf};
+use tracing::{info, warn};
 
 #[derive(Embed)]
 #[folder = "../../web/build/"]
@@ -25,10 +32,16 @@ async fn main() {
         .init();
 
     let db_path = std::env::var("DESKIX_DB").unwrap_or_else(|_| "deskix.db".to_string());
+    let data_dir =
+        PathBuf::from(std::env::var("DESKIX_DATA_DIR").unwrap_or_else(|_| "deskix-data".into()));
+    let repo_dir = PathBuf::from(std::env::var("DESKIX_REPO_DIR").unwrap_or_else(|_| ".".into()));
+    let admin_cache_token = std::env::var("DESKIX_CACHE_TOKEN").ok();
     let listen_addr: SocketAddr = std::env::var("DESKIX_LISTEN")
         .unwrap_or_else(|_| "0.0.0.0:8080".to_string())
         .parse()
         .expect("invalid DESKIX_LISTEN address");
+
+    let keys = ServerKeys::load_or_create(&data_dir).expect("failed to load/create server keys");
 
     let connect_opts = SqliteConnectOptions::new()
         .filename(&db_path)
@@ -53,19 +66,62 @@ async fn main() {
         .await
         .expect("failed to reset node online statuses");
 
-    let state = AppState::new(db);
+    // Mark any in-flight builds interrupted by restart as failed
+    sqlx::query(
+        "UPDATE generations
+         SET status = 'failed', error_message = 'interrupted by server restart', finished_at = ?
+         WHERE status = 'building'",
+    )
+    .bind(state::unix_now())
+    .execute(&db)
+    .await
+    .expect("failed to clean interrupted builds");
+
+    let state = AppState::new(db, keys, data_dir, repo_dir, admin_cache_token);
+
+    // Re-index existing ready/deployed closures into the binary cache map.
+    if let Ok(rows) = sqlx::query(
+        "SELECT DISTINCT store_path FROM generations
+         WHERE status IN ('ready', 'deployed') AND store_path != ''",
+    )
+    .fetch_all(&state.db)
+    .await
+    {
+        for row in rows {
+            let store_path: String = row.get("store_path");
+            if let Err(e) = cache::index_closure(&state, &store_path).await {
+                warn!(%store_path, %e, "skipping missing closure during cache index");
+            }
+        }
+    }
 
     let app = Router::new()
         .route("/api/health", get(routes::health_handler))
+        .route("/api/keys", get(routes::get_keys))
         .route("/api/bind", post(routes::create_bind))
         .route("/api/bind/{id}", get(routes::poll_bind))
         .route("/api/bindings", get(routes::list_bindings))
         .route("/api/bindings/{id}/approve", post(routes::approve_binding))
         .route("/api/bindings/{id}/reject", post(routes::reject_binding))
         .route("/api/nodes", get(routes::list_nodes))
-        .route("/api/nodes/{id}", delete(routes::delete_node))
-        .route("/api/groups", get(routes::list_groups))
+        .route("/api/nodes/{id}", get(routes::get_node).delete(routes::delete_node))
+        .route("/api/nodes/{id}/policy", put(routes::update_node_policy))
+        .route("/api/groups", get(routes::list_groups).post(routes::create_group))
+        .route("/api/groups/{id}", get(routes::get_group))
+        .route("/api/groups/{id}/policy", put(routes::update_group_policy))
+        .route("/api/eval", post(routes::eval_policy))
+        .route("/api/builds", post(routes::create_build))
+        .route("/api/generations", get(routes::list_generations))
+        .route("/api/generations/{id}", get(routes::get_generation))
+        .route("/api/generations/{id}/deploy", post(routes::deploy_generation))
+        .route("/api/secrets", get(routes::list_secrets).put(routes::set_secret))
+        .route("/api/secrets/{id}", delete(routes::delete_secret))
+        .route("/api/audit", get(routes::list_audit_logs))
+        .route("/cache/nix-cache-info", get(cache::nix_cache_info))
+        .route("/cache/nar/{file}", get(cache::serve_nar))
+        .route("/cache/{file}", get(cache::serve_narinfo))
         .route("/ws/node", get(ws::node_ws_handler))
+        .route("/ws/logs", get(ws::logs_ws_handler))
         .fallback(static_handler)
         .with_state(state);
 
@@ -82,7 +138,7 @@ async fn main() {
 async fn static_handler(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
 
-    if path.starts_with("api/") || path.starts_with("ws/") {
+    if path.starts_with("api/") || path.starts_with("ws/") || path.starts_with("cache/") {
         return (StatusCode::NOT_FOUND, "Not Found").into_response();
     }
 

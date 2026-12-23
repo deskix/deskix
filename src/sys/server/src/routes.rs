@@ -1,15 +1,22 @@
+use crate::builder::{dispatch_deploy, eval_target, load_and_stage, spawn_build, validate_channel};
+use crate::cache::index_closure;
 use crate::state::{AppState, unix_now};
+use crate::ws::push_secrets_for_scope;
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
 use deskix_lib::{
-    ApproveBindRequest, BindPollResponse, BindRequest, BindResponse, BindStatus, GroupView,
-    HardwareSummary, HealthStatus, NodeTelemetry, NodeView, PROTOCOL_VERSION, PendingBindingView,
-    crypto::generate_bind_code,
+    ApproveBindRequest, AuditLogView, BindPollResponse, BindRequest, BindResponse, BindStatus,
+    BuildRequest, CreateGroupRequest, EvalDiffView, EvalRequest, GenerationView, GroupView,
+    HardwareSummary, HealthStatus, NodeDetailView, NodeTelemetry, NodeView, PROTOCOL_VERSION,
+    PendingBindingView, Policy, SecretMetaView, SetSecretRequest, SigningKeysView,
+    UpdateGroupPolicyRequest, UpdateNodePolicyRequest,
+    crypto::{generate_bind_code, generate_nonce_hex},
 };
+use serde::Deserialize;
 use sqlx::Row;
 use tracing::error;
 use uuid::Uuid;
@@ -25,8 +32,23 @@ impl IntoResponse for ApiError {
 impl From<sqlx::Error> for ApiError {
     fn from(err: sqlx::Error) -> Self {
         error!(?err, "database error");
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, "internal database error".into())
+        ApiError(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal database error".into(),
+        )
     }
+}
+
+#[derive(Deserialize, Default)]
+pub struct TargetQuery {
+    pub target_type: Option<String>,
+    pub target_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ScopeQuery {
+    pub scope_type: Option<String>,
+    pub scope_id: Option<String>,
 }
 
 pub async fn health_handler() -> Json<HealthStatus> {
@@ -34,6 +56,13 @@ pub async fn health_handler() -> Json<HealthStatus> {
         status: "ok".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         protocol_version: PROTOCOL_VERSION,
+    })
+}
+
+pub async fn get_keys(State(state): State<AppState>) -> Json<SigningKeysView> {
+    Json(SigningKeysView {
+        org_signing_pub: state.keys.org_signing.public_key.clone(),
+        cache_pub: state.keys.cache_pub.clone(),
     })
 }
 
@@ -139,20 +168,33 @@ pub async fn poll_bind(
     };
 
     let mut group_id = None;
+    let mut signing_pub = None;
+    let mut cache_pub = None;
+    let mut cache_token = None;
+
     if status == BindStatus::Bound
         && let Some(ref node_id) = assigned_node_id
-        && let Some(node_row) = sqlx::query("SELECT group_id FROM nodes WHERE id = ?")
+        && let Some(node_row) = sqlx::query("SELECT group_id, cache_token FROM nodes WHERE id = ?")
             .bind(node_id)
             .fetch_optional(&state.db)
             .await?
     {
         group_id = Some(node_row.get("group_id"));
+        let tok: String = node_row.get("cache_token");
+        if !tok.is_empty() {
+            cache_token = Some(tok);
+        }
+        signing_pub = Some(state.keys.org_signing.public_key.clone());
+        cache_pub = Some(state.keys.cache_pub.clone());
     }
 
     Ok(Json(BindPollResponse {
         status,
         node_id: assigned_node_id,
         group_id,
+        signing_pub,
+        cache_pub,
+        cache_token,
     }))
 }
 
@@ -201,6 +243,17 @@ pub async fn approve_binding(
 
     let mut tx = state.db.begin().await?;
 
+    let group_exists = sqlx::query("SELECT 1 FROM groups WHERE id = ?")
+        .bind(&group_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if group_exists.is_none() {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("group not found: {group_id}"),
+        ));
+    }
+
     let row = sqlx::query(
         "SELECT hostname, public_key, hardware_json, status, expires_at
          FROM bindings WHERE id = ?",
@@ -228,16 +281,19 @@ pub async fn approve_binding(
     let public_key: String = row.get("public_key");
     let hardware_json: String = row.get("hardware_json");
     let node_id = Uuid::new_v4().to_string();
+    let cache_token = generate_nonce_hex()
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     sqlx::query(
-        "INSERT INTO nodes (id, hostname, group_id, public_key, hardware_json, status, created_at)
-         VALUES (?, ?, ?, ?, ?, 'offline', ?)",
+        "INSERT INTO nodes (id, hostname, group_id, public_key, hardware_json, cache_token, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'offline', ?)",
     )
     .bind(&node_id)
     .bind(&hostname)
     .bind(&group_id)
     .bind(&public_key)
     .bind(&hardware_json)
+    .bind(&cache_token)
     .bind(now)
     .execute(&mut *tx)
     .await?;
@@ -249,6 +305,10 @@ pub async fn approve_binding(
         .await?;
 
     tx.commit().await?;
+
+    state
+        .record_audit("admin", "node.bind_approve", &node_id, &hostname)
+        .await;
 
     let hardware: HardwareSummary = serde_json::from_str(&hardware_json).unwrap_or_default();
 
@@ -270,10 +330,11 @@ pub async fn reject_binding(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let res = sqlx::query("UPDATE bindings SET status = 'rejected' WHERE id = ? AND status = 'pending'")
-        .bind(&id)
-        .execute(&state.db)
-        .await?;
+    let res =
+        sqlx::query("UPDATE bindings SET status = 'rejected' WHERE id = ? AND status = 'pending'")
+            .bind(&id)
+            .execute(&state.db)
+            .await?;
 
     if res.rows_affected() == 0 {
         return Err(ApiError(
@@ -281,6 +342,9 @@ pub async fn reject_binding(
             "pending binding not found".into(),
         ));
     }
+    state
+        .record_audit("admin", "node.bind_reject", &id, "")
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -325,6 +389,83 @@ pub async fn list_nodes(State(state): State<AppState>) -> Result<Json<Vec<NodeVi
     Ok(Json(nodes))
 }
 
+pub async fn get_node(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeDetailView>, ApiError> {
+    let row = sqlx::query(
+        "SELECT id, hostname, group_id, public_key, hardware_json, current_store_path, desired_store_path, last_seen, telemetry_json, policy_json, custom_nix, hardware_nix
+         FROM nodes WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "node not found".into()))?;
+
+    let live = state.live_nodes.read().await;
+    let hw_str: String = row.get("hardware_json");
+    let tel_str: String = row.get("telemetry_json");
+    let pol_str: String = row.get("policy_json");
+    let status = if live.contains_key(&id) {
+        "online"
+    } else {
+        "offline"
+    };
+
+    Ok(Json(NodeDetailView {
+        node: NodeView {
+            id,
+            hostname: row.get("hostname"),
+            group_id: row.get("group_id"),
+            public_key: row.get("public_key"),
+            hardware: serde_json::from_str(&hw_str).unwrap_or_default(),
+            current_store_path: row.get("current_store_path"),
+            desired_store_path: row.get("desired_store_path"),
+            status: status.to_string(),
+            last_seen: row.get("last_seen"),
+            telemetry: serde_json::from_str(&tel_str).unwrap_or_default(),
+        },
+        policy: serde_json::from_str(&pol_str).unwrap_or_default(),
+        custom_nix: row.get("custom_nix"),
+        hardware_nix: row.get("hardware_nix"),
+    }))
+}
+
+pub async fn update_node_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateNodePolicyRequest>,
+) -> Result<StatusCode, ApiError> {
+    let policy_json = serde_json::to_string(&req.policy)
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+
+    let existing = sqlx::query("SELECT custom_nix, hardware_nix FROM nodes WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "node not found".into()))?;
+
+    let custom_nix = req
+        .custom_nix
+        .unwrap_or_else(|| existing.get("custom_nix"));
+    let hardware_nix = req
+        .hardware_nix
+        .unwrap_or_else(|| existing.get("hardware_nix"));
+
+    sqlx::query("UPDATE nodes SET policy_json = ?, custom_nix = ?, hardware_nix = ? WHERE id = ?")
+        .bind(&policy_json)
+        .bind(&custom_nix)
+        .bind(&hardware_nix)
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+
+    state
+        .record_audit("admin", "node.policy_update", &id, "")
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 pub async fn delete_node(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -345,23 +486,552 @@ pub async fn delete_node(
 
     // Dropping the mpsc::Sender immediately disconnects the live WebSocket loop
     state.live_nodes.write().await.remove(&id);
+    state.record_audit("admin", "node.delete", &id, "").await;
 
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn list_groups(State(state): State<AppState>) -> Result<Json<Vec<GroupView>>, ApiError> {
-    let rows = sqlx::query("SELECT id, name, created_at FROM groups ORDER BY created_at ASC")
-        .fetch_all(&state.db)
-        .await?;
+    let rows = sqlx::query(
+        "SELECT id, name, policy_json, custom_nix, channel, created_at FROM groups ORDER BY created_at ASC",
+    )
+    .fetch_all(&state.db)
+    .await?;
 
     let groups = rows
         .into_iter()
-        .map(|row| GroupView {
-            id: row.get("id"),
-            name: row.get("name"),
-            created_at: row.get("created_at"),
+        .map(|row| {
+            let p_str: String = row.get("policy_json");
+            let policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
+            GroupView {
+                id: row.get("id"),
+                name: row.get("name"),
+                policy,
+                custom_nix: row.get("custom_nix"),
+                channel: row.get("channel"),
+                created_at: row.get("created_at"),
+            }
         })
         .collect();
 
     Ok(Json(groups))
+}
+
+pub async fn get_group(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<GroupView>, ApiError> {
+    let row = sqlx::query(
+        "SELECT id, name, policy_json, custom_nix, channel, created_at FROM groups WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "group not found".into()))?;
+
+    let p_str: String = row.get("policy_json");
+    let policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
+    Ok(Json(GroupView {
+        id: row.get("id"),
+        name: row.get("name"),
+        policy,
+        custom_nix: row.get("custom_nix"),
+        channel: row.get("channel"),
+        created_at: row.get("created_at"),
+    }))
+}
+
+pub async fn create_group(
+    State(state): State<AppState>,
+    Json(req): Json<CreateGroupRequest>,
+) -> Result<(StatusCode, Json<GroupView>), ApiError> {
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "group name cannot be empty".into(),
+        ));
+    }
+    let channel = validate_channel(req.channel.as_deref().unwrap_or("nixos-26.05"))
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+
+    let slug: String = name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let id = if slug.is_empty() {
+        Uuid::new_v4().to_string()
+    } else {
+        let taken = sqlx::query("SELECT 1 FROM groups WHERE id = ?")
+            .bind(&slug)
+            .fetch_optional(&state.db)
+            .await?;
+        if taken.is_some() {
+            Uuid::new_v4().to_string()
+        } else {
+            slug
+        }
+    };
+
+    let dup_name = sqlx::query("SELECT 1 FROM groups WHERE name = ?")
+        .bind(&name)
+        .fetch_optional(&state.db)
+        .await?;
+    if dup_name.is_some() {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!("group '{name}' already exists"),
+        ));
+    }
+
+    let now = unix_now();
+    sqlx::query(
+        "INSERT INTO groups (id, name, policy_json, custom_nix, channel, created_at)
+         VALUES (?, ?, '{}', '', ?, ?)",
+    )
+    .bind(&id)
+    .bind(&name)
+    .bind(&channel)
+    .bind(now)
+    .execute(&state.db)
+    .await?;
+
+    state
+        .record_audit("admin", "group.create", &id, &format!("name={name}, channel={channel}"))
+        .await;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(GroupView {
+            id,
+            name,
+            policy: Policy::default(),
+            custom_nix: String::new(),
+            channel,
+            created_at: now,
+        }),
+    ))
+}
+
+pub async fn update_group_policy(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateGroupPolicyRequest>,
+) -> Result<StatusCode, ApiError> {
+    let policy_json = serde_json::to_string(&req.policy)
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+
+    let existing = sqlx::query("SELECT custom_nix, channel FROM groups WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "group not found".into()))?;
+
+    let custom_nix = req
+        .custom_nix
+        .unwrap_or_else(|| existing.get("custom_nix"));
+    let channel = match req.channel {
+        Some(c) => validate_channel(&c).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?,
+        None => existing.get("channel"),
+    };
+
+    sqlx::query("UPDATE groups SET policy_json = ?, custom_nix = ?, channel = ? WHERE id = ?")
+        .bind(&policy_json)
+        .bind(&custom_nix)
+        .bind(&channel)
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+
+    state
+        .record_audit("admin", "group.policy_update", &id, &format!("channel={channel}"))
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn eval_policy(
+    State(state): State<AppState>,
+    Json(req): Json<EvalRequest>,
+) -> Result<Json<EvalDiffView>, ApiError> {
+    let diff = eval_target(&state, &req.target_type, &req.target_id)
+        .await
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+    Ok(Json(diff))
+}
+
+pub async fn create_build(
+    State(state): State<AppState>,
+    Json(req): Json<BuildRequest>,
+) -> Result<(StatusCode, Json<GenerationView>), ApiError> {
+    let id = Uuid::new_v4().to_string();
+    let staged = load_and_stage(
+        &state,
+        &req.target_type,
+        &req.target_id,
+        &format!("build-{id}"),
+    )
+    .await
+    .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
+
+    let label = req.label.unwrap_or_default();
+    let now = unix_now();
+    let deploy = req.deploy.unwrap_or(false);
+
+    sqlx::query(
+        "INSERT INTO generations (id, target_type, target_id, label, policy_snapshot, custom_nix_snapshot, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'building', ?)",
+    )
+    .bind(&id)
+    .bind(&req.target_type)
+    .bind(&req.target_id)
+    .bind(&label)
+    .bind(&staged.policy_json)
+    .bind(&staged.custom_nix)
+    .bind(now)
+    .execute(&state.db)
+    .await?;
+
+    state
+        .record_audit(
+            "admin",
+            "generation.build_start",
+            &id,
+            &format!("{}:{}", req.target_type, req.target_id),
+        )
+        .await;
+
+    let view = GenerationView {
+        id: id.clone(),
+        target_type: req.target_type.clone(),
+        target_id: req.target_id.clone(),
+        label,
+        policy_snapshot: staged.policy_json.clone(),
+        custom_nix_snapshot: staged.custom_nix.clone(),
+        store_path: String::new(),
+        closure_signature: String::new(),
+        status: "building".into(),
+        error_message: String::new(),
+        build_log: String::new(),
+        created_at: now,
+        finished_at: None,
+    };
+
+    spawn_build(state, id, req.target_type, req.target_id, staged, deploy);
+    Ok((StatusCode::ACCEPTED, Json(view)))
+}
+
+fn row_to_generation(row: sqlx::sqlite::SqliteRow) -> GenerationView {
+    GenerationView {
+        id: row.get("id"),
+        target_type: row.get("target_type"),
+        target_id: row.get("target_id"),
+        label: row.get("label"),
+        policy_snapshot: row.get("policy_snapshot"),
+        custom_nix_snapshot: row.get("custom_nix_snapshot"),
+        store_path: row.get("store_path"),
+        closure_signature: row.get("closure_signature"),
+        status: row.get("status"),
+        error_message: row.get("error_message"),
+        build_log: row.get("build_log"),
+        created_at: row.get("created_at"),
+        finished_at: row.get("finished_at"),
+    }
+}
+
+pub async fn list_generations(
+    State(state): State<AppState>,
+    Query(q): Query<TargetQuery>,
+) -> Result<Json<Vec<GenerationView>>, ApiError> {
+    let rows = match (q.target_type, q.target_id) {
+        (Some(tt), Some(ti)) => {
+            sqlx::query(
+                "SELECT id, target_type, target_id, label, policy_snapshot, custom_nix_snapshot, store_path, closure_signature, status, error_message, build_log, created_at, finished_at
+                 FROM generations WHERE target_type = ? AND target_id = ? ORDER BY created_at DESC LIMIT 100",
+            )
+            .bind(tt)
+            .bind(ti)
+            .fetch_all(&state.db)
+            .await?
+        }
+        _ => {
+            sqlx::query(
+                "SELECT id, target_type, target_id, label, policy_snapshot, custom_nix_snapshot, store_path, closure_signature, status, error_message, build_log, created_at, finished_at
+                 FROM generations ORDER BY created_at DESC LIMIT 100",
+            )
+            .fetch_all(&state.db)
+            .await?
+        }
+    };
+
+    Ok(Json(rows.into_iter().map(row_to_generation).collect()))
+}
+
+pub async fn get_generation(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<GenerationView>, ApiError> {
+    let row = sqlx::query(
+        "SELECT id, target_type, target_id, label, policy_snapshot, custom_nix_snapshot, store_path, closure_signature, status, error_message, build_log, created_at, finished_at
+         FROM generations WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "generation not found".into()))?;
+
+    Ok(Json(row_to_generation(row)))
+}
+
+pub async fn deploy_generation(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let row = sqlx::query(
+        "SELECT target_type, target_id, store_path, closure_signature, status
+         FROM generations WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "generation not found".into()))?;
+
+    let target_type: String = row.get("target_type");
+    let target_id: String = row.get("target_id");
+    let store_path: String = row.get("store_path");
+    let closure_signature: String = row.get("closure_signature");
+    let status: String = row.get("status");
+
+    if !matches!(status.as_str(), "ready" | "deployed" | "rolled_back")
+        || store_path.is_empty()
+        || closure_signature.is_empty()
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            format!("generation is not deployable (status={status})"),
+        ));
+    }
+
+    index_closure(&state, &store_path)
+        .await
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let notified = dispatch_deploy(
+        &state,
+        &id,
+        &target_type,
+        &target_id,
+        &store_path,
+        &closure_signature,
+    )
+    .await;
+
+    state
+        .record_audit(
+            "admin",
+            "generation.deploy",
+            &id,
+            &format!("{target_type}:{target_id} -> {store_path}"),
+        )
+        .await;
+
+    Ok(Json(serde_json::json!({
+        "generation_id": id,
+        "store_path": store_path,
+        "notified_nodes": notified,
+    })))
+}
+
+pub async fn list_secrets(
+    State(state): State<AppState>,
+    Query(q): Query<ScopeQuery>,
+) -> Result<Json<Vec<SecretMetaView>>, ApiError> {
+    let rows = match (q.scope_type, q.scope_id) {
+        (Some(st), Some(si)) => {
+            sqlx::query(
+                "SELECT id, scope_type, scope_id, name, updated_at
+                 FROM secrets WHERE scope_type = ? AND scope_id = ? ORDER BY name ASC",
+            )
+            .bind(st)
+            .bind(si)
+            .fetch_all(&state.db)
+            .await?
+        }
+        _ => {
+            sqlx::query(
+                "SELECT id, scope_type, scope_id, name, updated_at
+                 FROM secrets ORDER BY scope_type, scope_id, name ASC",
+            )
+            .fetch_all(&state.db)
+            .await?
+        }
+    };
+
+    let list = rows
+        .into_iter()
+        .map(|row| SecretMetaView {
+            id: row.get("id"),
+            scope_type: row.get("scope_type"),
+            scope_id: row.get("scope_id"),
+            name: row.get("name"),
+            updated_at: row.get("updated_at"),
+        })
+        .collect();
+    Ok(Json(list))
+}
+
+pub async fn set_secret(
+    State(state): State<AppState>,
+    Json(req): Json<SetSecretRequest>,
+) -> Result<Json<SecretMetaView>, ApiError> {
+    if !matches!(req.scope_type.as_str(), "group" | "node") {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "scope_type must be 'group' or 'node'".into(),
+        ));
+    }
+    if req.name.trim().is_empty()
+        || !req
+            .name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || b == b'.')
+    {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid secret name".into(),
+        ));
+    }
+
+    if req.scope_type == "group" {
+        let exists = sqlx::query("SELECT 1 FROM groups WHERE id = ?")
+            .bind(&req.scope_id)
+            .fetch_optional(&state.db)
+            .await?;
+        if exists.is_none() {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                format!("group not found: {}", req.scope_id),
+            ));
+        }
+    } else {
+        let exists = sqlx::query("SELECT 1 FROM nodes WHERE id = ?")
+            .bind(&req.scope_id)
+            .fetch_optional(&state.db)
+            .await?;
+        if exists.is_none() {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                format!("node not found: {}", req.scope_id),
+            ));
+        }
+    }
+
+    let (nonce_hex, ciphertext_hex) = state
+        .keys
+        .encrypt_secret(req.value.as_bytes())
+        .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let now = unix_now();
+    let new_id = Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO secrets (id, scope_type, scope_id, name, nonce_hex, ciphertext_hex, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (scope_type, scope_id, name)
+         DO UPDATE SET nonce_hex = excluded.nonce_hex,
+                       ciphertext_hex = excluded.ciphertext_hex,
+                       updated_at = excluded.updated_at",
+    )
+    .bind(&new_id)
+    .bind(&req.scope_type)
+    .bind(&req.scope_id)
+    .bind(&req.name)
+    .bind(&nonce_hex)
+    .bind(&ciphertext_hex)
+    .bind(now)
+    .execute(&state.db)
+    .await?;
+
+    let row = sqlx::query(
+        "SELECT id, updated_at FROM secrets WHERE scope_type = ? AND scope_id = ? AND name = ?",
+    )
+    .bind(&req.scope_type)
+    .bind(&req.scope_id)
+    .bind(&req.name)
+    .fetch_one(&state.db)
+    .await?;
+    let id: String = row.get("id");
+    let updated_at: i64 = row.get("updated_at");
+
+    // Log name and scope only, never secret contents.
+    state
+        .record_audit(
+            "admin",
+            "secret.set",
+            &format!("{}:{}", req.scope_type, req.scope_id),
+            &req.name,
+        )
+        .await;
+
+    push_secrets_for_scope(&state, &req.scope_type, &req.scope_id).await;
+
+    Ok(Json(SecretMetaView {
+        id,
+        scope_type: req.scope_type,
+        scope_id: req.scope_id,
+        name: req.name,
+        updated_at,
+    }))
+}
+
+pub async fn delete_secret(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let row = sqlx::query("SELECT scope_type, scope_id, name FROM secrets WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "secret not found".into()))?;
+
+    let scope_type: String = row.get("scope_type");
+    let scope_id: String = row.get("scope_id");
+    let name: String = row.get("name");
+
+    sqlx::query("DELETE FROM secrets WHERE id = ?")
+        .bind(&id)
+        .execute(&state.db)
+        .await?;
+
+    push_secrets_for_scope(&state, &scope_type, &scope_id).await;
+
+    state
+        .record_audit("admin", "secret.delete", &format!("{scope_type}:{scope_id}"), &name)
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn list_audit_logs(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<AuditLogView>>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT id, actor, action, target, details, created_at
+         FROM audit_logs ORDER BY created_at DESC LIMIT 200",
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let list = rows
+        .into_iter()
+        .map(|row| AuditLogView {
+            id: row.get("id"),
+            actor: row.get("actor"),
+            action: row.get("action"),
+            target: row.get("target"),
+            details: row.get("details"),
+            created_at: row.get("created_at"),
+        })
+        .collect();
+    Ok(Json(list))
 }

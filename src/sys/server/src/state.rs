@@ -1,24 +1,62 @@
-use deskix_lib::ServerMessage;
+use crate::keys::ServerKeys;
+use deskix_lib::{LogChunk, ServerMessage};
 use sqlx::SqlitePool;
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::{RwLock, broadcast, mpsc};
+use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct AppState {
     pub db: SqlitePool,
     pub live_nodes: Arc<RwLock<HashMap<String, mpsc::Sender<ServerMessage>>>>,
+    pub keys: Arc<ServerKeys>,
+    pub cache_index: Arc<RwLock<HashMap<String, PathBuf>>>,
+    pub data_dir: PathBuf,
+    pub repo_dir: PathBuf,
+    pub log_tx: broadcast::Sender<LogChunk>,
+    pub admin_cache_token: Option<String>,
 }
 
 impl AppState {
-    pub fn new(db: SqlitePool) -> Self {
+    pub fn new(
+        db: SqlitePool,
+        keys: ServerKeys,
+        data_dir: PathBuf,
+        repo_dir: PathBuf,
+        admin_cache_token: Option<String>,
+    ) -> Self {
+        let (log_tx, _) = broadcast::channel(256);
         Self {
             db,
             live_nodes: Arc::new(RwLock::new(HashMap::new())),
+            keys: Arc::new(keys),
+            cache_index: Arc::new(RwLock::new(HashMap::new())),
+            data_dir,
+            repo_dir,
+            log_tx,
+            admin_cache_token,
         }
+    }
+
+    pub async fn record_audit(&self, actor: &str, action: &str, target: &str, details: &str) {
+        let id = Uuid::new_v4().to_string();
+        let _ = sqlx::query(
+            "INSERT INTO audit_logs (id, actor, action, target, details, created_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(actor)
+        .bind(action)
+        .bind(target)
+        .bind(details)
+        .bind(unix_now())
+        .execute(&self.db)
+        .await;
     }
 }
 
