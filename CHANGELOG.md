@@ -5,6 +5,8 @@ All notable changes to Deskix are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Node deployment, RAM secrets, and rollback engine (`5042003`): Ed25519 org closure signature verification prior to pulling, authenticated `nix copy --option require-sigs true` binary cache pulls, `tmpfs`-enforced `/run/deskix-secrets/` (`0700` dir, `0400` atomic files, stale pruning), sleep-inhibited 60s Dead-Man's-Switch probation (plus 120s boot-grace plumbing) with startup recovery, `dnode rollback`, WebSocket liveness & Pong-acked rollback alert delivery, TOFU key pinning, auto-starting `deskix-node.service` on bind, server reconnect desired-state reconciliation, and `POST /api/nodes/{id}/rollback`.
+- Control-plane policy builder, binary cache, and signing (`069ed23`): SQLite migration `0002_control_plane.sql` (`generations`, `secrets`, `audit_logs`, group `channel`, node policy/hardware/cache token columns), typed `Policy` and deploy/secret protocol DTOs with redacted `SecretItem` debug output, pure-Rust Ed25519 org closure and Nix `.narinfo` signing, ChaCha20-Poly1305 encrypted secrets at rest with WebSocket `SecretEnvelope` push, isolated `git+file://` per-job eval/build workspaces with readable Nix error translation and `/ws/logs` streaming, authenticated HTTP Nix binary cache (`/cache/*`), `POST /api/groups`, `POST /api/generations/{id}/deploy`, and `/api/audit`.
 - `README.md`, `LICENSE` (Apache-2.0), and `CHANGELOG.md`.
 - `src/nix/module.nix` defining the `services.deskix` NixOS module with self-preserving `systemd.services.deskix-node`, `nix.gc` and `boot.loader.*.configurationLimit` defaults, and `deskix-policy.json` ingestion with readable errors for unknown `nixpkgs` attributes.
 - `nixosModules.default` flake output pointing to `src/nix/module.nix`.
@@ -15,5 +17,7 @@ All notable changes to Deskix are documented in this file.
 - Initial monorepo scaffold (`flake.nix`, Cargo workspace, SvelteKit 3 + `shadcn-svelte` SPA, `rust-embed` asset serving).
 
 ### Changed
+- Hardened `systemd.services.deskix-node` in `src/nix/module.nix` with `path` (`nix`, `systemd`, `coreutils`) and `KillMode = "process"`, and fixed `dnode`/`dserver` tracing `EnvFilter` binary targets (`5042003`).
+- Added `deskix-data/` to `.gitignore` and marked interrupted `building` generations failed on `dserver` startup (`069ed23`).
 - Migrated `src/nix/vm.nix` to import `./module.nix` instead of duplicating `systemd.services.deskix-node` inline.
 - Consolidated repository layout under `src/{nix,sys/{lib,node,server},web}` with `dserver` and `dnode` binary names (`038668a`).
