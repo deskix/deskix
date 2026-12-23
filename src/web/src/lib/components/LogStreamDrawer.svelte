@@ -1,0 +1,208 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import { buildWsUrl, getGeneration } from '#lib/api.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import { shortGen, statusColorClass } from '#lib/policy.js';
+	import type { GenerationView, LogChunk } from '#lib/types.js';
+
+	interface Props {
+		generationId: string | null;
+		onClose: () => void;
+		onGenerationDone?: () => void;
+	}
+
+	let { generationId, onClose, onGenerationDone }: Props = $props();
+
+	interface LogLine {
+		stream: string;
+		line: string;
+	}
+
+	let gen = $state<GenerationView | null>(null);
+	let lines = $state<LogLine[]>([]);
+	let follow = $state(true);
+	let copied = $state(false);
+	let errorMsg = $state<string | null>(null);
+	let scrollEl = $state<HTMLDivElement | null>(null);
+
+	function lineColor(stream: string): string {
+		if (stream === 'stderr') return 'text-red-400';
+		if (stream === 'status' || stream === 'node') return 'text-amber-400';
+		return 'text-neutral-300';
+	}
+
+	function scrollToBottom() {
+		if (!follow || !scrollEl) return;
+		void tick().then(() => {
+			if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+		});
+	}
+
+	async function copyLogs() {
+		try {
+			await navigator.clipboard.writeText(lines.map((l) => l.line).join('\n'));
+			copied = true;
+			setTimeout(() => {
+				copied = false;
+			}, 1500);
+		} catch {
+			// clipboard unavailable
+		}
+	}
+
+	$effect(() => {
+		const id = generationId;
+		if (!id) {
+			gen = null;
+			lines = [];
+			errorMsg = null;
+			return;
+		}
+
+		let closed = false;
+		let ws: WebSocket | null = null;
+		let pollTimer: ReturnType<typeof setInterval> | undefined;
+
+		const init = async () => {
+			try {
+				const data = await getGeneration(id);
+				if (closed) return;
+				gen = data;
+				if (data.build_log) {
+					lines = data.build_log
+						.split('\n')
+						.filter((l) => l.length > 0)
+						.map((l) => ({ stream: 'stdout', line: l }));
+				} else {
+					lines = [];
+				}
+				errorMsg = null;
+				scrollToBottom();
+			} catch (e) {
+				if (closed) return;
+				errorMsg = e instanceof Error ? e.message : 'failed to load generation';
+			}
+
+			if (closed) return;
+
+			ws = new WebSocket(buildWsUrl(`/ws/logs?job_id=${encodeURIComponent(id)}`));
+			ws.onmessage = (event) => {
+				try {
+					const chunk = JSON.parse(event.data as string) as LogChunk;
+					lines = [...lines, { stream: chunk.stream, line: chunk.line }];
+					scrollToBottom();
+				} catch {
+					// ignore malformed frame
+				}
+			};
+
+			pollTimer = setInterval(async () => {
+				if (closed) return;
+				try {
+					const latest = await getGeneration(id);
+					if (closed) return;
+					const prevStatus = gen?.status;
+					gen = latest;
+					if (prevStatus === 'building' && latest.status !== 'building') {
+						onGenerationDone?.();
+					}
+				} catch {
+					// keep retrying silently
+				}
+			}, 2000);
+		};
+
+		void init();
+
+		return () => {
+			closed = true;
+			if (pollTimer) clearInterval(pollTimer);
+			if (ws) ws.close();
+		};
+	});
+</script>
+
+{#if generationId}
+	<!-- svelte-ignore a11y_click_events_have_key_events -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="fixed inset-0 z-50 flex justify-end bg-black/80"
+		onclick={(e) => {
+			if (e.target === e.currentTarget) onClose();
+		}}
+	>
+		<div
+			class="flex h-full w-full max-w-2xl flex-col border-l bg-[#050505]"
+			role="dialog"
+			aria-modal="true"
+			aria-label="Build Logs"
+			tabindex="-1"
+		>
+			<div class="flex flex-wrap items-center justify-between gap-2 border-b bg-black px-4 py-3">
+				<div class="space-y-0.5">
+					<div class="flex items-center gap-2">
+						<h2 class="text-sm font-semibold">Logs</h2>
+						{#if gen}
+							<span
+								class="border px-1.5 py-0 font-mono text-[10px] uppercase {statusColorClass(
+									gen.status
+								)}"
+							>
+								{gen.status}
+							</span>
+						{/if}
+					</div>
+					<div class="font-mono text-[11px] text-muted-foreground">
+						{generationId}
+						{#if gen?.store_path}
+							· {shortGen(gen.store_path)}
+						{/if}
+					</div>
+				</div>
+
+				<div class="flex items-center gap-1.5">
+					<Button
+						variant={follow ? 'secondary' : 'ghost'}
+						size="xs"
+						onclick={() => (follow = !follow)}
+					>
+						Follow: {follow ? 'On' : 'Off'}
+					</Button>
+					<Button variant="outline" size="xs" onclick={copyLogs}>
+						{copied ? 'Copied' : 'Copy'}
+					</Button>
+					<Button variant="ghost" size="xs" onclick={onClose}>Close</Button>
+				</div>
+			</div>
+
+			{#if errorMsg}
+				<div class="border-b border-destructive/40 px-4 py-2 font-mono text-xs text-destructive">
+					{errorMsg}
+				</div>
+			{/if}
+
+			{#if gen?.error_message}
+				<div class="border-b border-red-500/40 bg-black px-4 py-2 font-mono text-xs text-red-500">
+					{gen.error_message}
+				</div>
+			{/if}
+
+			<div
+				bind:this={scrollEl}
+				class="min-h-0 flex-1 overflow-auto bg-black p-3 font-mono text-[11px] leading-relaxed"
+			>
+				{#if lines.length === 0}
+					<div class="py-10 text-center text-muted-foreground">
+						{gen?.status === 'building' ? 'Waiting for output…' : 'No log output.'}
+					</div>
+				{:else}
+					{#each lines as item, idx (idx)}
+						<div class="whitespace-pre-wrap break-all {lineColor(item.stream)}">
+							{item.line}
+						</div>
+					{/each}
+				{/if}
+			</div>
+		</div>
+	</div>
+{/if}

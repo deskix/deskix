@@ -45,7 +45,15 @@ pub fn validate_channel(channel: &str) -> Result<String, String> {
     }
 }
 
-fn resolve_flake_ref(repo_dir: &Path) -> Result<String, String> {
+#[derive(Debug, Clone, Default)]
+pub struct DraftOverride {
+    pub policy: Option<Policy>,
+    pub custom_nix: Option<String>,
+    pub hardware_nix: Option<String>,
+    pub channel: Option<String>,
+}
+
+pub(crate) fn resolve_flake_ref(repo_dir: &Path) -> Result<String, String> {
     if let Ok(explicit) = std::env::var("DESKIX_FLAKE_REF") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
@@ -185,6 +193,16 @@ pub async fn load_and_stage(
     target_id: &str,
     job_slug: &str,
 ) -> Result<StagedTarget, String> {
+    load_and_stage_with_override(state, target_type, target_id, job_slug, None).await
+}
+
+pub async fn load_and_stage_with_override(
+    state: &AppState,
+    target_type: &str,
+    target_id: &str,
+    job_slug: &str,
+    draft: Option<&DraftOverride>,
+) -> Result<StagedTarget, String> {
     let (policy, group_custom_nix, node_custom_nix, hardware_nix, raw_channel) = match target_type {
         "group" => {
             let row = sqlx::query(
@@ -197,9 +215,20 @@ pub async fn load_and_stage(
             .ok_or_else(|| format!("group not found: {target_id}"))?;
 
             let p_str: String = row.get("policy_json");
-            let policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
-            let custom_nix: String = row.get("custom_nix");
-            let channel: String = row.get("channel");
+            let mut policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
+            let mut custom_nix: String = row.get("custom_nix");
+            let mut channel: String = row.get("channel");
+            if let Some(ov) = draft {
+                if let Some(ref p) = ov.policy {
+                    policy = p.clone();
+                }
+                if let Some(ref c) = ov.custom_nix {
+                    custom_nix = c.clone();
+                }
+                if let Some(ref ch) = ov.channel {
+                    channel = ch.clone();
+                }
+            }
             (policy, String::new(), custom_nix, String::new(), channel)
         }
         "node" => {
@@ -225,16 +254,32 @@ pub async fn load_and_stage(
             let g_str: String = group_row.get("policy_json");
             let n_str: String = node_row.get("policy_json");
             let g_policy: Policy = serde_json::from_str(&g_str).unwrap_or_default();
-            let n_policy: Policy = serde_json::from_str(&n_str).unwrap_or_default();
+            let mut n_policy: Policy = serde_json::from_str(&n_str).unwrap_or_default();
+            let g_custom: String = group_row.get("custom_nix");
+            let mut n_custom: String = node_row.get("custom_nix");
+            let mut hardware_nix: String = node_row.get("hardware_nix");
+            let mut channel: String = group_row.get("channel");
+
+            if let Some(ov) = draft {
+                if let Some(ref p) = ov.policy {
+                    n_policy = p.clone();
+                }
+                if let Some(ref c) = ov.custom_nix {
+                    n_custom = c.clone();
+                }
+                if let Some(ref hw) = ov.hardware_nix {
+                    hardware_nix = hw.clone();
+                }
+                if let Some(ref ch) = ov.channel {
+                    channel = ch.clone();
+                }
+            }
+
             let mut merged = merge_policy(&g_policy, &n_policy);
             if merged.hostname.is_none() {
                 merged.hostname = Some(node_row.get("hostname"));
             }
 
-            let g_custom: String = group_row.get("custom_nix");
-            let n_custom: String = node_row.get("custom_nix");
-            let hardware_nix: String = node_row.get("hardware_nix");
-            let channel: String = group_row.get("channel");
             (merged, g_custom, n_custom, hardware_nix, channel)
         }
         _ => return Err("target_type must be 'group' or 'node'".into()),
@@ -372,9 +417,10 @@ pub async fn eval_target(
     state: &AppState,
     target_type: &str,
     target_id: &str,
+    draft: Option<&DraftOverride>,
 ) -> Result<EvalDiffView, String> {
     let job_slug = format!("eval-{}", Uuid::new_v4());
-    let staged = load_and_stage(state, target_type, target_id, &job_slug).await?;
+    let staged = load_and_stage_with_override(state, target_type, target_id, &job_slug, draft).await?;
     let flake_ref = resolve_flake_ref(&state.repo_dir)?;
     let default_nix = staged.workspace_dir.join("default.nix");
 
@@ -432,10 +478,19 @@ pub fn spawn_build(
     target_id: String,
     staged: StagedTarget,
     deploy: bool,
+    canary_node_ids: Option<Vec<String>>,
 ) {
     tokio::spawn(async move {
-        let res = run_build_job(&state, &generation_id, &target_type, &target_id, &staged, deploy)
-            .await;
+        let res = run_build_job(
+            &state,
+            &generation_id,
+            &target_type,
+            &target_id,
+            &staged,
+            deploy,
+            canary_node_ids.as_deref(),
+        )
+        .await;
         if let Err((err_msg, full_log)) = res {
             error!(%generation_id, %err_msg, "build failed");
             let _ = sqlx::query(
@@ -463,6 +518,7 @@ async fn run_build_job(
     target_id: &str,
     staged: &StagedTarget,
     deploy: bool,
+    canary_node_ids: Option<&[String]>,
 ) -> Result<(), (String, String)> {
     let flake_ref = resolve_flake_ref(&state.repo_dir).map_err(|e| (e, String::new()))?;
     let default_nix = staged.workspace_dir.join("default.nix");
@@ -575,8 +631,16 @@ async fn run_build_job(
         .await;
 
     if deploy {
-        dispatch_deploy(state, generation_id, target_type, target_id, &store_path, &closure_sig)
-            .await;
+        dispatch_deploy(
+            state,
+            generation_id,
+            target_type,
+            target_id,
+            &store_path,
+            &closure_sig,
+            canary_node_ids,
+        )
+        .await;
     }
 
     Ok(())
@@ -589,6 +653,7 @@ pub async fn dispatch_deploy(
     target_id: &str,
     store_path: &str,
     signature: &str,
+    only_node_ids: Option<&[String]>,
 ) -> usize {
     let cache_url = std::env::var("DESKIX_CACHE_URL")
         .unwrap_or_else(|_| "http://10.0.2.2:8080/cache".to_string());
@@ -603,19 +668,35 @@ pub async fn dispatch_deploy(
             vec![target_id.to_string()]
         }
         "group" => {
-            let _ = sqlx::query("UPDATE nodes SET desired_store_path = ? WHERE group_id = ?")
-                .bind(store_path)
-                .bind(target_id)
-                .execute(&state.db)
-                .await;
-            sqlx::query("SELECT id FROM nodes WHERE group_id = ?")
-                .bind(target_id)
-                .fetch_all(&state.db)
-                .await
-                .unwrap_or_default()
-                .into_iter()
-                .map(|r| r.get("id"))
-                .collect()
+            if let Some(ids) = only_node_ids
+                && !ids.is_empty()
+            {
+                for nid in ids {
+                    let _ = sqlx::query(
+                        "UPDATE nodes SET desired_store_path = ? WHERE id = ? AND group_id = ?",
+                    )
+                    .bind(store_path)
+                    .bind(nid)
+                    .bind(target_id)
+                    .execute(&state.db)
+                    .await;
+                }
+                ids.to_vec()
+            } else {
+                let _ = sqlx::query("UPDATE nodes SET desired_store_path = ? WHERE group_id = ?")
+                    .bind(store_path)
+                    .bind(target_id)
+                    .execute(&state.db)
+                    .await;
+                sqlx::query("SELECT id FROM nodes WHERE group_id = ?")
+                    .bind(target_id)
+                    .fetch_all(&state.db)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|r| r.get("id"))
+                    .collect()
+            }
         }
         _ => Vec::new(),
     };
@@ -720,5 +801,59 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&plain);
+    }
+
+    #[tokio::test]
+    async fn draft_override_stages_without_mutating_db() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, status, created_at)
+             VALUES ('n1', 'laptop-1', 'default', 'pk1', 'offline', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        sqlx::query("UPDATE groups SET policy_json = '{\"apps\":[\"curl\"]}' WHERE id = 'default'")
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let data_dir = std::env::temp_dir().join(format!("deskix-draft-test-{}", Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        let repo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let state = AppState::new(db, keys, data_dir.clone(), repo_dir, None);
+
+        let draft = DraftOverride {
+            policy: Some(Policy {
+                apps: vec!["jq".into()],
+                ..Default::default()
+            }),
+            custom_nix: Some("{ ... }: { networking.domain = \"draft.local\"; }".into()),
+            hardware_nix: None,
+            channel: None,
+        };
+        let staged = load_and_stage_with_override(&state, "node", "n1", "eval-draft", Some(&draft))
+            .await
+            .unwrap();
+        let merged: Policy = serde_json::from_str(&staged.policy_json).unwrap();
+        assert_eq!(merged.apps, vec!["curl", "jq"]);
+        assert_eq!(merged.hostname.as_deref(), Some("laptop-1"));
+        assert!(staged.custom_nix.contains("draft.local"));
+
+        // Confirm DB row remained untouched.
+        let row = sqlx::query("SELECT policy_json, custom_nix FROM nodes WHERE id = 'n1'")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        let db_policy: String = row.get("policy_json");
+        let db_custom: String = row.get("custom_nix");
+        assert_eq!(db_policy, "{}");
+        assert_eq!(db_custom, "");
+
+        let _ = fs::remove_dir_all(&data_dir);
     }
 }

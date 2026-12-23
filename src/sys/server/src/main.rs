@@ -1,6 +1,7 @@
 mod builder;
 mod cache;
 mod keys;
+mod packages;
 mod routes;
 mod state;
 mod ws;
@@ -114,6 +115,7 @@ async fn main() {
         .route("/api/groups/{id}", get(routes::get_group))
         .route("/api/groups/{id}/policy", put(routes::update_group_policy))
         .route("/api/eval", post(routes::eval_policy))
+        .route("/api/packages/search", get(routes::search_packages))
         .route("/api/builds", post(routes::create_build))
         .route("/api/generations", get(routes::list_generations))
         .route("/api/generations/{id}", get(routes::get_generation))

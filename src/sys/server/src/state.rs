@@ -1,5 +1,5 @@
 use crate::keys::ServerKeys;
-use deskix_lib::{LogChunk, ServerMessage};
+use deskix_lib::{LogChunk, PackageSearchItem, ServerMessage};
 use sqlx::SqlitePool;
 use std::{
     collections::HashMap,
@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{RwLock, broadcast, mpsc};
+use tokio::sync::{OnceCell, RwLock, broadcast, mpsc};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -20,6 +20,8 @@ pub struct AppState {
     pub repo_dir: PathBuf,
     pub log_tx: broadcast::Sender<LogChunk>,
     pub admin_cache_token: Option<String>,
+    pub pkg_search_cache: Arc<RwLock<HashMap<String, Vec<PackageSearchItem>>>>,
+    pub nixpkgs_ref: Arc<OnceCell<String>>,
 }
 
 impl AppState {
@@ -40,6 +42,8 @@ impl AppState {
             repo_dir,
             log_tx,
             admin_cache_token,
+            pkg_search_cache: Arc::new(RwLock::new(HashMap::new())),
+            nixpkgs_ref: Arc::new(OnceCell::new()),
         }
     }
 

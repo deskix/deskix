@@ -1,7 +1,10 @@
-use crate::builder::{dispatch_deploy, eval_target, load_and_stage, spawn_build, validate_channel};
+use crate::builder::{
+    DraftOverride, dispatch_deploy, eval_target, load_and_stage, spawn_build, validate_channel,
+};
 use crate::cache::index_closure;
+use crate::packages::search_packages as run_package_search;
 use crate::state::{AppState, unix_now};
-use crate::ws::push_secrets_for_scope;
+use crate::ws::{push_secrets_for_scope, push_secrets_to_node};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -10,10 +13,10 @@ use axum::{
 };
 use deskix_lib::{
     ApproveBindRequest, AuditLogView, BindPollResponse, BindRequest, BindResponse, BindStatus,
-    BuildRequest, CreateGroupRequest, EvalDiffView, EvalRequest, GenerationView, GroupView,
-    HardwareSummary, HealthStatus, NodeDetailView, NodeTelemetry, NodeView, PROTOCOL_VERSION,
-    PendingBindingView, Policy, SecretMetaView, SetSecretRequest, SigningKeysView,
-    UpdateGroupPolicyRequest, UpdateNodePolicyRequest,
+    BuildRequest, CreateGroupRequest, DeployGenerationRequest, EvalDiffView, EvalRequest,
+    GenerationView, GroupView, HardwareSummary, HealthStatus, NodeDetailView, NodeTelemetry,
+    NodeView, PROTOCOL_VERSION, PackageSearchItem, PendingBindingView, Policy, SecretMetaView,
+    SetSecretRequest, SigningKeysView, UpdateGroupPolicyRequest, UpdateNodePolicyRequest,
     crypto::{generate_bind_code, generate_nonce_hex},
 };
 use serde::Deserialize;
@@ -21,6 +24,7 @@ use sqlx::Row;
 use tracing::error;
 use uuid::Uuid;
 
+#[derive(Debug)]
 pub struct ApiError(pub StatusCode, pub String);
 
 impl IntoResponse for ApiError {
@@ -55,6 +59,75 @@ pub struct ScopeQuery {
 pub struct RollbackNodeRequest {
     #[serde(default)]
     pub generation_id: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct PackageSearchQuery {
+    pub q: Option<String>,
+    pub kind: Option<String>,
+}
+
+pub async fn search_packages(
+    State(state): State<AppState>,
+    Query(query): Query<PackageSearchQuery>,
+) -> Json<Vec<PackageSearchItem>> {
+    let q = query.q.unwrap_or_default();
+    let kind = query.kind.unwrap_or_else(|| "all".to_string());
+    Json(run_package_search(&state, &q, &kind).await)
+}
+
+pub async fn validate_canary_nodes(
+    db: &sqlx::SqlitePool,
+    target_type: &str,
+    target_id: &str,
+    ids: &[String],
+) -> Result<Vec<String>, ApiError> {
+    let mut unique = Vec::new();
+    for raw in ids {
+        let id = raw.trim();
+        if id.is_empty() || unique.iter().any(|existing: &String| existing == id) {
+            continue;
+        }
+        unique.push(id.to_string());
+    }
+    if unique.is_empty() {
+        return Ok(unique);
+    }
+
+    match target_type {
+        "node" => {
+            for nid in &unique {
+                if nid != target_id {
+                    return Err(ApiError(
+                        StatusCode::BAD_REQUEST,
+                        format!("canary node '{nid}' does not match target node '{target_id}'"),
+                    ));
+                }
+            }
+        }
+        "group" => {
+            for nid in &unique {
+                let exists = sqlx::query("SELECT 1 FROM nodes WHERE id = ? AND group_id = ?")
+                    .bind(nid)
+                    .bind(target_id)
+                    .fetch_optional(db)
+                    .await?;
+                if exists.is_none() {
+                    return Err(ApiError(
+                        StatusCode::BAD_REQUEST,
+                        format!("node '{nid}' is not a member of group '{target_id}'"),
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "target_type must be 'group' or 'node'".into(),
+            ));
+        }
+    }
+    Ok(unique)
 }
 
 pub async fn health_handler() -> Json<HealthStatus> {
@@ -445,11 +518,31 @@ pub async fn update_node_policy(
     let policy_json = serde_json::to_string(&req.policy)
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
 
-    let existing = sqlx::query("SELECT custom_nix, hardware_nix FROM nodes WHERE id = ?")
-        .bind(&id)
-        .fetch_optional(&state.db)
-        .await?
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "node not found".into()))?;
+    let existing =
+        sqlx::query("SELECT group_id, custom_nix, hardware_nix FROM nodes WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.db)
+            .await?
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "node not found".into()))?;
+
+    let old_group_id: String = existing.get("group_id");
+    let group_id = match req.group_id {
+        Some(ref gid) => {
+            let trimmed = gid.trim().to_string();
+            let exists = sqlx::query("SELECT 1 FROM groups WHERE id = ?")
+                .bind(&trimmed)
+                .fetch_optional(&state.db)
+                .await?;
+            if exists.is_none() {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!("group not found: {trimmed}"),
+                ));
+            }
+            trimmed
+        }
+        None => old_group_id.clone(),
+    };
 
     let custom_nix = req
         .custom_nix
@@ -458,16 +551,28 @@ pub async fn update_node_policy(
         .hardware_nix
         .unwrap_or_else(|| existing.get("hardware_nix"));
 
-    sqlx::query("UPDATE nodes SET policy_json = ?, custom_nix = ?, hardware_nix = ? WHERE id = ?")
-        .bind(&policy_json)
-        .bind(&custom_nix)
-        .bind(&hardware_nix)
-        .bind(&id)
-        .execute(&state.db)
-        .await?;
+    sqlx::query(
+        "UPDATE nodes SET group_id = ?, policy_json = ?, custom_nix = ?, hardware_nix = ? WHERE id = ?",
+    )
+    .bind(&group_id)
+    .bind(&policy_json)
+    .bind(&custom_nix)
+    .bind(&hardware_nix)
+    .bind(&id)
+    .execute(&state.db)
+    .await?;
 
+    if group_id != old_group_id {
+        push_secrets_to_node(&state, &id, true).await;
+    }
+
+    let details = if group_id != old_group_id {
+        format!("group={old_group_id}->{group_id}")
+    } else {
+        String::new()
+    };
     state
-        .record_audit("admin", "node.policy_update", &id, "")
+        .record_audit("admin", "node.policy_update", &id, &details)
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -549,6 +654,7 @@ pub async fn rollback_node(
         &node_id,
         &store_path,
         &closure_signature,
+        None,
     )
     .await;
 
@@ -758,7 +864,21 @@ pub async fn eval_policy(
     State(state): State<AppState>,
     Json(req): Json<EvalRequest>,
 ) -> Result<Json<EvalDiffView>, ApiError> {
-    let diff = eval_target(&state, &req.target_type, &req.target_id)
+    let has_draft = req.policy.is_some()
+        || req.custom_nix.is_some()
+        || req.hardware_nix.is_some()
+        || req.channel.is_some();
+    let draft = if has_draft {
+        Some(DraftOverride {
+            policy: req.policy,
+            custom_nix: req.custom_nix,
+            hardware_nix: req.hardware_nix,
+            channel: req.channel,
+        })
+    } else {
+        None
+    };
+    let diff = eval_target(&state, &req.target_type, &req.target_id, draft.as_ref())
         .await
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
     Ok(Json(diff))
@@ -768,6 +888,19 @@ pub async fn create_build(
     State(state): State<AppState>,
     Json(req): Json<BuildRequest>,
 ) -> Result<(StatusCode, Json<GenerationView>), ApiError> {
+    let canary_ids = match req.canary_node_ids {
+        Some(ref ids) => {
+            let validated =
+                validate_canary_nodes(&state.db, &req.target_type, &req.target_id, ids).await?;
+            if validated.is_empty() {
+                None
+            } else {
+                Some(validated)
+            }
+        }
+        None => None,
+    };
+
     let id = Uuid::new_v4().to_string();
     let staged = load_and_stage(
         &state,
@@ -796,13 +929,13 @@ pub async fn create_build(
     .execute(&state.db)
     .await?;
 
+    let audit_detail = if let Some(ref c) = canary_ids {
+        format!("{}:{} (canary={})", req.target_type, req.target_id, c.len())
+    } else {
+        format!("{}:{}", req.target_type, req.target_id)
+    };
     state
-        .record_audit(
-            "admin",
-            "generation.build_start",
-            &id,
-            &format!("{}:{}", req.target_type, req.target_id),
-        )
+        .record_audit("admin", "generation.build_start", &id, &audit_detail)
         .await;
 
     let view = GenerationView {
@@ -821,7 +954,15 @@ pub async fn create_build(
         finished_at: None,
     };
 
-    spawn_build(state, id, req.target_type, req.target_id, staged, deploy);
+    spawn_build(
+        state,
+        id,
+        req.target_type,
+        req.target_id,
+        staged,
+        deploy,
+        canary_ids,
+    );
     Ok((StatusCode::ACCEPTED, Json(view)))
 }
 
@@ -890,6 +1031,7 @@ pub async fn get_generation(
 pub async fn deploy_generation(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    body: Option<Json<DeployGenerationRequest>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let row = sqlx::query(
         "SELECT target_type, target_id, store_path, closure_signature, status
@@ -916,6 +1058,19 @@ pub async fn deploy_generation(
         ));
     }
 
+    let canary_ids = match body.and_then(|Json(b)| b.node_ids) {
+        Some(ref ids) => {
+            let validated =
+                validate_canary_nodes(&state.db, &target_type, &target_id, ids).await?;
+            if validated.is_empty() {
+                None
+            } else {
+                Some(validated)
+            }
+        }
+        None => None,
+    };
+
     index_closure(&state, &store_path)
         .await
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e))?;
@@ -927,16 +1082,17 @@ pub async fn deploy_generation(
         &target_id,
         &store_path,
         &closure_signature,
+        canary_ids.as_deref(),
     )
     .await;
 
+    let audit_detail = if let Some(ref c) = canary_ids {
+        format!("{target_type}:{target_id} (canary={}) -> {store_path}", c.len())
+    } else {
+        format!("{target_type}:{target_id} -> {store_path}")
+    };
     state
-        .record_audit(
-            "admin",
-            "generation.deploy",
-            &id,
-            &format!("{target_type}:{target_id} -> {store_path}"),
-        )
+        .record_audit("admin", "generation.deploy", &id, &audit_detail)
         .await;
 
     Ok(Json(serde_json::json!({
@@ -1136,4 +1292,43 @@ pub async fn list_audit_logs(
         })
         .collect();
     Ok(Json(list))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn validates_canary_nodes_membership() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO groups (id, name, created_at) VALUES ('gpu', 'GPU', 1)")
+            .execute(&db)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, status, created_at)
+             VALUES ('n1', 'h1', 'default', 'pk1', 'offline', 1),
+                    ('n2', 'h2', 'gpu', 'pk2', 'offline', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let ok = validate_canary_nodes(&db, "group", "default", &["n1".into(), "n1".into()])
+            .await
+            .unwrap();
+        assert_eq!(ok, vec!["n1"]);
+
+        assert!(validate_canary_nodes(&db, "group", "default", &["n2".into()]).await.is_err());
+        assert!(validate_canary_nodes(&db, "group", "default", &["missing".into()]).await.is_err());
+        assert!(validate_canary_nodes(&db, "node", "n1", &["n2".into()]).await.is_err());
+        assert_eq!(
+            validate_canary_nodes(&db, "node", "n1", &["n1".into()]).await.unwrap(),
+            vec!["n1"]
+        );
+    }
 }

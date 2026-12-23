@@ -280,12 +280,22 @@ pub struct UpdateNodePolicyRequest {
     pub custom_nix: Option<String>,
     #[serde(default)]
     pub hardware_nix: Option<String>,
+    #[serde(default)]
+    pub group_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EvalRequest {
     pub target_type: String,
     pub target_id: String,
+    #[serde(default)]
+    pub policy: Option<Policy>,
+    #[serde(default)]
+    pub custom_nix: Option<String>,
+    #[serde(default)]
+    pub hardware_nix: Option<String>,
+    #[serde(default)]
+    pub channel: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -310,6 +320,22 @@ pub struct BuildRequest {
     pub label: Option<String>,
     #[serde(default)]
     pub deploy: Option<bool>,
+    #[serde(default)]
+    pub canary_node_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DeployGenerationRequest {
+    #[serde(default)]
+    pub node_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PackageSearchItem {
+    pub name: String,
+    pub source: String,
+    pub version: String,
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
