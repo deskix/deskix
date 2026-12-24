@@ -70,7 +70,7 @@
 	}
 
 	async function handleUnbind(node: NodeView) {
-		if (!confirm(`Unbind "${node.hostname}"? Its service will immediately disconnect.`)) return;
+		if (!confirm(`Unbind and revoke "${node.hostname}"? Its service will disconnect, wipe RAM secrets, and block this key from re-binding.`)) return;
 		busyIds[node.id] = true;
 		try {
 			await deleteNode(node.id);

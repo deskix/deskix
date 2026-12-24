@@ -121,6 +121,34 @@ pub fn apply_secrets(dir: &Path, items: &[SecretItem], require_tmpfs: bool) -> R
     Ok(items.len())
 }
 
+pub fn clear_secrets(dir: &Path, require_tmpfs: bool) -> Result<usize, String> {
+    if !dir.exists() {
+        return Ok(0);
+    }
+    if let Ok(meta) = fs::symlink_metadata(dir)
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!("refusing symlink secrets directory {}", dir.display()));
+    }
+    if require_tmpfs && !is_tmpfs_path(dir) {
+        return Err(format!(
+            "refusing to clear secrets from non-RAM path {}",
+            dir.display()
+        ));
+    }
+    let mut removed = 0usize;
+    let entries = fs::read_dir(dir).map_err(|e| format!("read secrets dir: {e}"))?;
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.file_type()
+            && (meta.is_file() || meta.is_symlink())
+            && fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +209,10 @@ mod tests {
         assert!(apply_secrets(&dir, &bad, false).is_err());
         assert_eq!(fs::read_to_string(dir.join("wifi_psk")).unwrap(), "secret-2");
 
+        assert_eq!(clear_secrets(&dir, false).unwrap(), 1);
+        assert!(!dir.join("wifi_psk").exists());
+
         let _ = fs::remove_dir_all(&dir);
+        assert_eq!(clear_secrets(&dir, false).unwrap(), 0);
     }
 }

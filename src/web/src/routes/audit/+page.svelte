@@ -1,15 +1,18 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { getKeys, listAuditLogs } from '#lib/api.js';
+	import { getKeys, listAuditLogs, listRevokedKeys, unrevokeKey } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { formatAuditAction, formatTime } from '#lib/policy.js';
-	import type { AuditLogView, SigningKeysView } from '#lib/types.js';
+	import type { AuditLogView, RevokedKeyView, SigningKeysView } from '#lib/types.js';
 
 	let logs = $state<AuditLogView[]>([]);
+	let revokedKeys = $state<RevokedKeyView[]>([]);
 	let keys = $state<SigningKeysView | null>(null);
 	let showKeys = $state(false);
+	let showRevoked = $state(false);
+	let unrevokingKey = $state<string | null>(null);
 	let copiedKey = $state<string | null>(null);
 	let search = $state('');
 	let category = $state<'all' | 'bind' | 'policy' | 'deploy' | 'rollback' | 'secret' | 'group'>('all');
@@ -30,8 +33,8 @@
 		return logs.filter((entry) => {
 			if (category !== 'all') {
 				const act = entry.action.toLowerCase();
-				if (category === 'bind' && !act.includes('bind')) return false;
-				if (category === 'policy' && !act.includes('policy')) return false;
+				if (category === 'bind' && !act.includes('bind') && !act.includes('revoke') && !act.includes('delete')) return false;
+				if (category === 'policy' && !act.includes('policy') && !act.startsWith('org.')) return false;
 				if (category === 'deploy' && !act.includes('deploy') && !act.includes('build') && !act.includes('health_ack')) return false;
 				if (category === 'rollback' && !act.includes('rollback')) return false;
 				if (category === 'secret' && !act.includes('secret')) return false;
@@ -50,7 +53,13 @@
 
 	function actionColor(action: string): string {
 		if (action.includes('rollback')) return 'text-amber-400';
-		if (action.includes('failed') || action.includes('reject') || action.includes('delete')) {
+		if (
+			action.includes('failed') ||
+			action.includes('reject') ||
+			action.includes('delete') ||
+			action.includes('revoke') ||
+			action.includes('blocked')
+		) {
 			return 'text-red-500';
 		}
 		if (action.includes('health_ack') || action.includes('built') || action.includes('approve')) {
@@ -61,12 +70,30 @@
 
 	async function load() {
 		try {
-			const [auditData, keyData] = await Promise.all([listAuditLogs(), getKeys()]);
+			const [auditData, keyData, revData] = await Promise.all([
+				listAuditLogs(),
+				getKeys(),
+				listRevokedKeys()
+			]);
 			logs = auditData;
 			keys = keyData;
+			revokedKeys = revData;
 			errorMsg = null;
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'failed to load audit logs';
+		}
+	}
+
+	async function handleUnrevoke(item: RevokedKeyView) {
+		if (!confirm(`Allow key for "${item.hostname || item.node_id}" to re-bind?`)) return;
+		unrevokingKey = item.public_key;
+		try {
+			await unrevokeKey(item.public_key);
+			await load();
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : 'failed to allow re-bind';
+		} finally {
+			unrevokingKey = null;
 		}
 	}
 
@@ -91,6 +118,13 @@
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<h1 class="text-lg font-semibold tracking-tight">Audit Log</h1>
 		<div class="flex items-center gap-2">
+			<Button variant="outline" size="sm" onclick={() => (showRevoked = !showRevoked)}>
+				{showRevoked
+					? 'Hide Revoked'
+					: revokedKeys.length > 0
+						? `Revoked Keys (${revokedKeys.length})`
+						: 'Revoked Keys'}
+			</Button>
 			<Button variant="outline" size="sm" onclick={() => (showKeys = !showKeys)}>
 				{showKeys ? 'Hide Keys' : 'Signing Keys'}
 			</Button>
@@ -102,6 +136,65 @@
 		<div class="border border-destructive/40 px-4 py-3 text-xs text-destructive">
 			{errorMsg}
 		</div>
+	{/if}
+
+	{#if showRevoked}
+		<Card.Root class="shadow-none">
+			<Card.Header class="border-b pb-3">
+				<Card.Title class="text-sm">Revoked Keys</Card.Title>
+			</Card.Header>
+			<Card.Content class="p-0">
+				{#if revokedKeys.length === 0}
+					<div class="py-8 text-center text-xs text-muted-foreground">
+						No revoked keys.
+					</div>
+				{:else}
+					<Table.Root>
+						<Table.Header>
+							<Table.Row>
+								<Table.Head>Hostname</Table.Head>
+								<Table.Head>Public Key</Table.Head>
+								<Table.Head>Revoked By</Table.Head>
+								<Table.Head>Reason</Table.Head>
+								<Table.Head>Time</Table.Head>
+								<Table.Head class="text-right"></Table.Head>
+							</Table.Row>
+						</Table.Header>
+						<Table.Body>
+							{#each revokedKeys as k (k.public_key)}
+								<Table.Row>
+									<Table.Cell class="text-xs font-medium">
+										{k.hostname || k.node_id || '-'}
+									</Table.Cell>
+									<Table.Cell class="font-mono text-[11px] text-muted-foreground" title={k.public_key}>
+										{k.public_key.slice(0, 16)}...
+									</Table.Cell>
+									<Table.Cell class="text-xs text-muted-foreground">
+										{k.revoked_by || '-'}
+									</Table.Cell>
+									<Table.Cell class="text-xs text-muted-foreground">
+										{k.reason || '-'}
+									</Table.Cell>
+									<Table.Cell class="whitespace-nowrap font-mono text-[11px] text-muted-foreground">
+										{formatTime(k.revoked_at)}
+									</Table.Cell>
+									<Table.Cell class="text-right">
+										<Button
+											variant="outline"
+											size="xs"
+											disabled={unrevokingKey === k.public_key}
+											onclick={() => handleUnrevoke(k)}
+										>
+											Allow Re-bind
+										</Button>
+									</Table.Cell>
+								</Table.Row>
+							{/each}
+						</Table.Body>
+					</Table.Root>
+				{/if}
+			</Card.Content>
+		</Card.Root>
 	{/if}
 
 	{#if showKeys && keys}

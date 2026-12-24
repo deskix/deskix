@@ -293,8 +293,8 @@ export function diffPolicies(
 		opts.beforeChannel !== opts.afterChannel
 			? {
 					label: 'channel',
-					before: opts.beforeChannel,
-					after: opts.afterChannel
+					before: opts.beforeChannel || 'inherit',
+					after: opts.afterChannel || 'inherit'
 				}
 			: null;
 

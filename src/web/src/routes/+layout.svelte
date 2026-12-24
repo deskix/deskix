@@ -38,6 +38,7 @@
 	const pathname = $derived(page.url.pathname);
 	const isFleetActive = $derived(pathname === '/' || pathname.startsWith('/nodes'));
 	const isGroupsActive = $derived(pathname.startsWith('/groups'));
+	const isOrgActive = $derived(pathname.startsWith('/org'));
 	const isAuditActive = $derived(pathname.startsWith('/audit'));
 
 	async function checkHealth() {
@@ -309,6 +310,14 @@
 								: 'border-transparent text-muted-foreground hover:text-foreground'}"
 						>
 							Groups
+						</a>
+						<a
+							href="/org"
+							class="border-b-2 px-2.5 py-1.5 text-xs transition-colors {isOrgActive
+								? 'border-foreground text-foreground'
+								: 'border-transparent text-muted-foreground hover:text-foreground'}"
+						>
+							Org
 						</a>
 						<a
 							href="/audit"

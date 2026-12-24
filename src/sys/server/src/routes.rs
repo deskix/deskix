@@ -1,7 +1,7 @@
 use crate::auth::AuthUser;
 use crate::builder::{
     DraftOverride, dispatch_deploy, eval_target, is_placeholder_or_empty_hardware, load_and_stage,
-    spawn_build, validate_channel,
+    spawn_build, validate_channel, validate_group_channel,
 };
 use crate::cache::index_closure;
 use crate::packages::search_packages as run_package_search;
@@ -17,8 +17,9 @@ use deskix_lib::{
     ApproveBindRequest, AuditLogView, BindPollResponse, BindRequest, BindResponse, BindStatus,
     BuildRequest, CreateGroupRequest, DeployGenerationRequest, EvalDiffView, EvalRequest,
     GenerationView, GroupView, HardwareSummary, HealthStatus, NodeDetailView, NodeTelemetry,
-    NodeView, PROTOCOL_VERSION, PackageSearchItem, PendingBindingView, Policy, SecretMetaView,
-    SetSecretRequest, SigningKeysView, UpdateGroupPolicyRequest, UpdateNodePolicyRequest,
+    NodeView, OrgSettingsView, PROTOCOL_VERSION, PackageSearchItem, PendingBindingView, Policy,
+    RevokedKeyView, SecretMetaView, ServerMessage, SetSecretRequest, SigningKeysView,
+    UpdateGroupPolicyRequest, UpdateNodePolicyRequest, UpdateOrgSettingsRequest,
     crypto::{generate_bind_code, generate_nonce_hex},
 };
 use serde::Deserialize;
@@ -64,6 +65,12 @@ pub struct RollbackNodeRequest {
 }
 
 #[derive(Deserialize, Default)]
+pub struct DeleteNodeQuery {
+    pub reason: Option<String>,
+    pub keep_revoked: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
 pub struct PackageSearchQuery {
     pub q: Option<String>,
     pub kind: Option<String>,
@@ -76,7 +83,17 @@ pub async fn search_packages(
 ) -> Json<Vec<PackageSearchItem>> {
     let q = query.q.unwrap_or_default();
     let kind = query.kind.unwrap_or_else(|| "all".to_string());
-    Json(run_package_search(&state, &q, &kind, query.channel.as_deref()).await)
+    let channel = match query.channel.filter(|c| !c.trim().is_empty()) {
+        Some(c) => Some(c),
+        None => sqlx::query("SELECT channel FROM org_settings WHERE id = 'default'")
+            .fetch_optional(&state.db)
+            .await
+            .ok()
+            .flatten()
+            .map(|r| r.get::<String, _>("channel"))
+            .filter(|c| !c.trim().is_empty()),
+    };
+    Json(run_package_search(&state, &q, &kind, channel.as_deref()).await)
 }
 
 pub async fn validate_canary_nodes(
@@ -247,6 +264,21 @@ pub async fn create_bind(
             "hardware_nix exceeds 128 KiB limit".into(),
         ));
     }
+
+    let revoked = sqlx::query("SELECT reason FROM revoked_keys WHERE public_key = ?")
+        .bind(&req.public_key)
+        .fetch_optional(&state.db)
+        .await?;
+    if revoked.is_some() {
+        state
+            .record_audit(&req.hostname, "node.bind_blocked", &req.public_key, "revoked key")
+            .await;
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "node key is revoked; allow re-bind in Audit -> Revoked Keys".into(),
+        ));
+    }
+
     let existing_node = sqlx::query("SELECT id FROM nodes WHERE public_key = ?")
         .bind(&req.public_key)
         .fetch_optional(&state.db)
@@ -460,6 +492,18 @@ pub async fn approve_binding(
     let public_key: String = row.get("public_key");
     let hardware_json: String = row.get("hardware_json");
     let hardware_nix: String = row.get("hardware_nix");
+
+    let revoked = sqlx::query("SELECT 1 FROM revoked_keys WHERE public_key = ?")
+        .bind(&public_key)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if revoked.is_some() {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "node key is revoked; allow re-bind in Audit -> Revoked Keys".into(),
+        ));
+    }
+
     let node_id = Uuid::new_v4().to_string();
     let cache_token = generate_nonce_hex()
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
@@ -783,25 +827,234 @@ pub async fn delete_node(
     State(state): State<AppState>,
     Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
+    Query(q): Query<DeleteNodeQuery>,
 ) -> Result<StatusCode, ApiError> {
-    sqlx::query("DELETE FROM bindings WHERE assigned_node_id = ?")
+    let keep_revoked = q.keep_revoked.unwrap_or(true);
+    let reason = q
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("revoked by admin")
+        .to_string();
+
+    let node_row = sqlx::query("SELECT hostname, public_key FROM nodes WHERE id = ?")
         .bind(&id)
-        .execute(&state.db)
+        .fetch_optional(&state.db)
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "node not found".into()))?;
+    let hostname: String = node_row.get("hostname");
+    let public_key: String = node_row.get("public_key");
+
+    let mut tx = state.db.begin().await?;
+    sqlx::query("DELETE FROM bindings WHERE assigned_node_id = ? OR public_key = ?")
+        .bind(&id)
+        .bind(&public_key)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM secrets WHERE scope_type = 'node' AND scope_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM nodes WHERE id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
         .await?;
 
-    let res = sqlx::query("DELETE FROM nodes WHERE id = ?")
+    if keep_revoked {
+        sqlx::query(
+            "INSERT OR REPLACE INTO revoked_keys (public_key, node_id, hostname, revoked_by, reason, revoked_at)
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&public_key)
         .bind(&id)
-        .execute(&state.db)
+        .bind(&hostname)
+        .bind(&user.username)
+        .bind(&reason)
+        .bind(unix_now())
+        .execute(&mut *tx)
         .await?;
+    }
+    tx.commit().await?;
 
-    if res.rows_affected() == 0 {
-        return Err(ApiError(StatusCode::NOT_FOUND, "node not found".into()));
+    // Send revoke directive before closing the live WebSocket sender so dnode wipes secrets and stops reconnecting.
+    let live_tx = state.live_nodes.write().await.remove(&id);
+    if let Some(tx) = live_tx {
+        let _ = tx
+            .send(ServerMessage::Revoke {
+                reason: reason.clone(),
+            })
+            .await;
     }
 
-    // Dropping the mpsc::Sender immediately disconnects the live WebSocket loop
-    state.live_nodes.write().await.remove(&id);
-    state.record_audit(&user.username, "node.delete", &id, "").await;
+    state
+        .record_audit(
+            &user.username,
+            "node.revoke",
+            &id,
+            &format!("{hostname}: {reason}"),
+        )
+        .await;
 
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn list_revoked_keys(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<RevokedKeyView>>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT public_key, node_id, hostname, revoked_by, reason, revoked_at
+         FROM revoked_keys ORDER BY revoked_at DESC",
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let list = rows
+        .into_iter()
+        .map(|row| RevokedKeyView {
+            public_key: row.get("public_key"),
+            node_id: row.get("node_id"),
+            hostname: row.get("hostname"),
+            revoked_by: row.get("revoked_by"),
+            reason: row.get("reason"),
+            revoked_at: row.get("revoked_at"),
+        })
+        .collect();
+    Ok(Json(list))
+}
+
+pub async fn unrevoke_key(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Path(public_key): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let key = public_key.trim();
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "invalid public key".into(),
+        ));
+    }
+
+    let res = sqlx::query("DELETE FROM revoked_keys WHERE public_key = ?")
+        .bind(key)
+        .execute(&state.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "revoked key not found".into(),
+        ));
+    }
+
+    state
+        .record_audit(&user.username, "node.key_unrevoke", key, "")
+        .await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn get_org(State(state): State<AppState>) -> Result<Json<OrgSettingsView>, ApiError> {
+    let row = sqlx::query(
+        "SELECT name, policy_json, custom_nix, channel, updated_at
+         FROM org_settings WHERE id = 'default'",
+    )
+    .fetch_optional(&state.db)
+    .await?;
+
+    if let Some(row) = row {
+        let p_str: String = row.get("policy_json");
+        let policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
+        Ok(Json(OrgSettingsView {
+            name: row.get("name"),
+            policy,
+            custom_nix: row.get("custom_nix"),
+            channel: row.get("channel"),
+            updated_at: row.get("updated_at"),
+        }))
+    } else {
+        Ok(Json(OrgSettingsView {
+            name: "Organization".into(),
+            policy: Policy::default(),
+            custom_nix: String::new(),
+            channel: "nixos-26.05".into(),
+            updated_at: 0,
+        }))
+    }
+}
+
+pub async fn update_org(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+    Json(req): Json<UpdateOrgSettingsRequest>,
+) -> Result<StatusCode, ApiError> {
+    let policy_json = serde_json::to_string(&req.policy)
+        .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e.to_string()))?;
+
+    let existing = sqlx::query(
+        "SELECT name, custom_nix, channel FROM org_settings WHERE id = 'default'",
+    )
+    .fetch_optional(&state.db)
+    .await?;
+
+    let name = match req.name {
+        Some(n) => {
+            let t = n.trim().to_string();
+            if t.is_empty() {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "org name cannot be empty".into(),
+                ));
+            }
+            t
+        }
+        None => existing
+            .as_ref()
+            .map(|r| r.get::<String, _>("name"))
+            .unwrap_or_else(|| "Organization".into()),
+    };
+
+    let custom_nix = req.custom_nix.unwrap_or_else(|| {
+        existing
+            .as_ref()
+            .map(|r| r.get::<String, _>("custom_nix"))
+            .unwrap_or_default()
+    });
+
+    let channel = match req.channel {
+        Some(c) => validate_channel(&c).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?,
+        None => existing
+            .as_ref()
+            .map(|r| r.get::<String, _>("channel"))
+            .unwrap_or_else(|| "nixos-26.05".into()),
+    };
+
+    let now = unix_now();
+    sqlx::query(
+        "INSERT INTO org_settings (id, name, policy_json, custom_nix, channel, updated_at)
+         VALUES ('default', ?, ?, ?, ?, ?)
+         ON CONFLICT (id)
+         DO UPDATE SET name = excluded.name,
+                       policy_json = excluded.policy_json,
+                       custom_nix = excluded.custom_nix,
+                       channel = excluded.channel,
+                       updated_at = excluded.updated_at",
+    )
+    .bind(&name)
+    .bind(&policy_json)
+    .bind(&custom_nix)
+    .bind(&channel)
+    .bind(now)
+    .execute(&state.db)
+    .await?;
+
+    state
+        .record_audit(
+            &user.username,
+            "org.settings_update",
+            "default",
+            &format!("name={name}, channel={channel}"),
+        )
+        .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -867,7 +1120,7 @@ pub async fn create_group(
             "group name cannot be empty".into(),
         ));
     }
-    let channel = validate_channel(req.channel.as_deref().unwrap_or("nixos-26.05"))
+    let channel = validate_group_channel(req.channel.as_deref().unwrap_or(""))
         .map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?;
 
     let slug: String = name
@@ -950,7 +1203,7 @@ pub async fn update_group_policy(
         .custom_nix
         .unwrap_or_else(|| existing.get("custom_nix"));
     let channel = match req.channel {
-        Some(c) => validate_channel(&c).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?,
+        Some(c) => validate_group_channel(&c).map_err(|e| ApiError(StatusCode::BAD_REQUEST, e))?,
         None => existing.get("channel"),
     };
 
@@ -1262,10 +1515,10 @@ pub async fn set_secret(
     Extension(user): Extension<AuthUser>,
     Json(req): Json<SetSecretRequest>,
 ) -> Result<Json<SecretMetaView>, ApiError> {
-    if !matches!(req.scope_type.as_str(), "group" | "node") {
+    if !matches!(req.scope_type.as_str(), "org" | "group" | "node") {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
-            "scope_type must be 'group' or 'node'".into(),
+            "scope_type must be 'org', 'group', or 'node'".into(),
         ));
     }
     if req.name.trim().is_empty()
@@ -1280,7 +1533,14 @@ pub async fn set_secret(
         ));
     }
 
-    if req.scope_type == "group" {
+    if req.scope_type == "org" {
+        if req.scope_id != "default" {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "org scope_id must be 'default'".into(),
+            ));
+        }
+    } else if req.scope_type == "group" {
         let exists = sqlx::query("SELECT 1 FROM groups WHERE id = ?")
             .bind(&req.scope_id)
             .fetch_optional(&state.db)
@@ -1498,5 +1758,175 @@ mod tests {
         // Heterogeneous group is rejected for full deploy, allowed for single canary.
         assert!(validate_deploy_hardware(&db, "group", "mixed", None).await.is_err());
         assert!(validate_deploy_hardware(&db, "group", "mixed", Some(&["m1".into()])).await.is_ok());
+    }
+
+    async fn test_state() -> (AppState, std::path::PathBuf) {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let data_dir =
+            std::env::temp_dir().join(format!("deskix-routes-test-{}", Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        (AppState::new(db, keys, data_dir.clone(), ".".into(), None), data_dir)
+    }
+
+    fn test_admin() -> AuthUser {
+        AuthUser {
+            id: "u1".into(),
+            username: "admin".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn revoking_node_cleans_secrets_blocks_rebind_and_unrevoke_allows() {
+        let (state, data_dir) = test_state().await;
+        let pub_key = "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899";
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, status, created_at)
+             VALUES ('n-rev', 'laptop-rev', 'default', ?, 'online', 1)",
+        )
+        .bind(pub_key)
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let (nonce, ct) = state.keys.encrypt_secret(b"topsecret").unwrap();
+        sqlx::query(
+            "INSERT INTO secrets (id, scope_type, scope_id, name, nonce_hex, ciphertext_hex, updated_at)
+             VALUES ('sec1', 'node', 'n-rev', 'vpn_key', ?, ?, 1)",
+        )
+        .bind(nonce)
+        .bind(ct)
+        .execute(&state.db)
+        .await
+        .unwrap();
+
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<ServerMessage>(4);
+        state.live_nodes.write().await.insert("n-rev".into(), tx);
+
+        let status = delete_node(
+            State(state.clone()),
+            Extension(test_admin()),
+            Path("n-rev".into()),
+            Query(DeleteNodeQuery {
+                reason: Some("decommissioned".into()),
+                keep_revoked: Some(true),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        // Live node received Revoke message before channel drop.
+        match rx.recv().await {
+            Some(ServerMessage::Revoke { reason }) => assert_eq!(reason, "decommissioned"),
+            other => panic!("expected Revoke, got {other:?}"),
+        }
+
+        // Node-scoped secrets deleted.
+        let sec_left = sqlx::query("SELECT 1 FROM secrets WHERE scope_type = 'node' AND scope_id = 'n-rev'")
+            .fetch_optional(&state.db)
+            .await
+            .unwrap();
+        assert!(sec_left.is_none());
+
+        // Re-bind with revoked key is rejected with 403 Forbidden.
+        let bind_err = create_bind(
+            State(state.clone()),
+            Json(BindRequest {
+                hostname: "laptop-rev".into(),
+                public_key: pub_key.into(),
+                hardware: HardwareSummary::default(),
+                hardware_nix: String::new(),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bind_err.0, StatusCode::FORBIDDEN);
+
+        // Unrevoke allows re-bind.
+        let unrev = unrevoke_key(
+            State(state.clone()),
+            Extension(test_admin()),
+            Path(pub_key.into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(unrev, StatusCode::NO_CONTENT);
+
+        let (bind_status, _) = create_bind(
+            State(state.clone()),
+            Json(BindRequest {
+                hostname: "laptop-rev".into(),
+                public_key: pub_key.into(),
+                hardware: HardwareSummary::default(),
+                hardware_nix: String::new(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bind_status, StatusCode::CREATED);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn org_settings_get_update_and_org_secret_scope() {
+        let (state, data_dir) = test_state().await;
+
+        let status = update_org(
+            State(state.clone()),
+            Extension(test_admin()),
+            Json(UpdateOrgSettingsRequest {
+                name: Some("Acme Corp".into()),
+                policy: Policy {
+                    apps: vec!["curl".into()],
+                    ..Default::default()
+                },
+                custom_nix: Some("{ ... }: { time.timeZone = \"UTC\"; }".into()),
+                channel: Some("stable".into()),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        let Json(org) = get_org(State(state.clone())).await.unwrap();
+        assert_eq!(org.name, "Acme Corp");
+        assert_eq!(org.policy.apps, vec!["curl"]);
+        assert_eq!(org.channel, "nixos-26.05");
+        assert!(org.custom_nix.contains("timeZone"));
+
+        let Json(sec) = set_secret(
+            State(state.clone()),
+            Extension(test_admin()),
+            Json(SetSecretRequest {
+                scope_type: "org".into(),
+                scope_id: "default".into(),
+                name: "wifi_psk".into(),
+                value: "secret-psk".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(sec.scope_type, "org");
+        assert_eq!(sec.scope_id, "default");
+
+        let bad = set_secret(
+            State(state.clone()),
+            Extension(test_admin()),
+            Json(SetSecretRequest {
+                scope_type: "org".into(),
+                scope_id: "other".into(),
+                name: "wifi_psk".into(),
+                value: "secret-psk".into(),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(bad.0, StatusCode::BAD_REQUEST);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

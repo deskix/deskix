@@ -142,6 +142,23 @@ export interface AuditLogView {
 	created_at: number;
 }
 
+export interface OrgSettingsView {
+	name: string;
+	policy: Policy;
+	custom_nix: string;
+	channel: string;
+	updated_at: number;
+}
+
+export interface RevokedKeyView {
+	public_key: string;
+	node_id: string;
+	hostname: string;
+	revoked_by: string;
+	reason: string;
+	revoked_at: number;
+}
+
 export interface SigningKeysView {
 	org_signing_pub: string;
 	cache_pub: string;

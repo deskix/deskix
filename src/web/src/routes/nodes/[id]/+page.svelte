@@ -5,6 +5,7 @@
 		createBuild,
 		getGroup,
 		getNode,
+		getOrg,
 		listGenerations,
 		listGroups,
 		rollbackNode,
@@ -19,16 +20,33 @@
 	import SecretsVault from '#lib/components/SecretsVault.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { cleanPolicyForSave, clonePolicy, formatUptime, pct, shortGen } from '#lib/policy.js';
-	import type { GenerationView, GroupView, NodeDetailView, Policy } from '#lib/types.js';
+	import {
+		cleanPolicyForSave,
+		clonePolicy,
+		formatUptime,
+		mergePolicies,
+		pct,
+		shortGen
+	} from '#lib/policy.js';
+	import type {
+		GenerationView,
+		GroupView,
+		NodeDetailView,
+		OrgSettingsView,
+		Policy
+	} from '#lib/types.js';
 
 	const nodeId = $derived(page.params.id ?? '');
 
+	let org = $state<OrgSettingsView | null>(null);
 	let node = $state<NodeDetailView | null>(null);
 	let group = $state<GroupView | null>(null);
 	let allGroups = $state<GroupView[]>([]);
 	let generations = $state<GenerationView[]>([]);
 	let activeTab = $state<'policy' | 'nix' | 'secrets' | 'generations' | 'hardware'>('policy');
+
+	const effectiveParentPolicy = $derived(mergePolicies(org?.policy ?? {}, group?.policy ?? {}));
+	const effectiveChannel = $derived(group?.channel || org?.channel || 'nixos-26.05');
 
 	let savedPolicy = $state<Policy>({});
 	let draftPolicy = $state<Policy>({});
@@ -87,11 +105,13 @@
 	async function loadAll(syncDraft: boolean) {
 		if (!nodeId) return;
 		try {
-			const [n, groups, allGens] = await Promise.all([
+			const [o, n, groups, allGens] = await Promise.all([
+				getOrg().catch(() => null),
 				getNode(nodeId),
 				listGroups(),
 				listGenerations()
 			]);
+			org = o;
 			node = n;
 			allGroups = groups;
 			const targetGroupId = syncDraft ? n.group_id : draftGroupId || n.group_id;
@@ -419,7 +439,8 @@
 			<PolicyEditor
 				targetType="node"
 				policy={draftPolicy}
-				inheritedPolicy={group?.policy}
+				inheritedPolicy={effectiveParentPolicy}
+				orgPolicy={org?.policy}
 				groupId={draftGroupId}
 				groups={allGroups}
 				onPolicyChange={(next) => (draftPolicy = next)}
@@ -430,6 +451,7 @@
 			<RawNixEditor
 				customNix={draftCustomNix}
 				onCustomNixChange={(next) => (draftCustomNix = next)}
+				inheritedOrgCustomNix={org?.custom_nix}
 				inheritedCustomNix={group?.custom_nix}
 			/>
 		{:else if activeTab === 'secrets'}
@@ -437,6 +459,7 @@
 				scopeType="node"
 				scopeId={nodeId}
 				inheritedGroupId={draftGroupId}
+				includeOrgInherited={true}
 			/>
 		{:else if activeTab === 'generations'}
 			<GenerationsTimeline
@@ -489,9 +512,9 @@
 			open={showPkgSearch}
 			selectedApps={draftPolicy.apps ?? []}
 			selectedFlatpaks={draftPolicy.flatpaks ?? []}
-			inheritedApps={group?.policy.apps ?? []}
-			inheritedFlatpaks={group?.policy.flatpaks ?? []}
-			channel={group?.channel}
+			inheritedApps={effectiveParentPolicy.apps ?? []}
+			inheritedFlatpaks={effectiveParentPolicy.flatpaks ?? []}
+			channel={effectiveChannel}
 			onAddApp={addApp}
 			onRemoveApp={removeApp}
 			onAddFlatpak={addFlatpak}

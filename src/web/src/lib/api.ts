@@ -8,9 +8,11 @@ import type {
 	HealthStatus,
 	NodeDetailView,
 	NodeView,
+	OrgSettingsView,
 	PackageSearchItem,
 	PendingBindingView,
 	Policy,
+	RevokedKeyView,
 	RollbackResult,
 	SecretMetaView,
 	SigningKeysView
@@ -90,6 +92,32 @@ export function changePassword(currentPassword: string, newPassword: string): Pr
 	});
 }
 
+export function getOrg(): Promise<OrgSettingsView> {
+	return request<OrgSettingsView>('/api/org');
+}
+
+export function updateOrg(payload: {
+	name?: string;
+	policy: Policy;
+	custom_nix?: string;
+	channel?: string;
+}): Promise<void> {
+	return request<void>('/api/org', {
+		method: 'PUT',
+		body: JSON.stringify(payload)
+	});
+}
+
+export function listRevokedKeys(): Promise<RevokedKeyView[]> {
+	return request<RevokedKeyView[]>('/api/revoked-keys');
+}
+
+export function unrevokeKey(publicKey: string): Promise<void> {
+	return request<void>(`/api/revoked-keys/${encodeURIComponent(publicKey)}`, {
+		method: 'DELETE'
+	});
+}
+
 export function getKeys(): Promise<SigningKeysView> {
 	return request<SigningKeysView>('/api/keys');
 }
@@ -155,10 +183,10 @@ export function getGroup(id: string): Promise<GroupView> {
 	return request<GroupView>(`/api/groups/${encodeURIComponent(id)}`);
 }
 
-export function createGroup(name: string, channel: string): Promise<GroupView> {
+export function createGroup(name: string, channel?: string): Promise<GroupView> {
 	return request<GroupView>('/api/groups', {
 		method: 'POST',
-		body: JSON.stringify({ name, channel })
+		body: JSON.stringify({ name, channel: channel ?? '' })
 	});
 }
 
@@ -177,7 +205,7 @@ export function updateGroupPolicy(
 }
 
 export function evalPolicy(payload: {
-	target_type: 'group' | 'node';
+	target_type: 'org' | 'group' | 'node';
 	target_id: string;
 	policy?: Policy;
 	custom_nix?: string;
@@ -226,7 +254,7 @@ export function deployGeneration(id: string, nodeIds?: string[]): Promise<Deploy
 }
 
 export function listSecrets(
-	scopeType?: 'group' | 'node',
+	scopeType?: 'org' | 'group' | 'node',
 	scopeId?: string
 ): Promise<SecretMetaView[]> {
 	if (scopeType && scopeId) {
@@ -237,7 +265,7 @@ export function listSecrets(
 }
 
 export function setSecret(payload: {
-	scope_type: 'group' | 'node';
+	scope_type: 'org' | 'group' | 'node';
 	scope_id: string;
 	name: string;
 	value: string;

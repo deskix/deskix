@@ -7,15 +7,17 @@
 	import type { SecretMetaView } from '#lib/types.js';
 
 	interface Props {
-		scopeType: 'group' | 'node';
+		scopeType: 'org' | 'group' | 'node';
 		scopeId: string;
 		inheritedGroupId?: string;
+		includeOrgInherited?: boolean;
 	}
 
-	let { scopeType, scopeId, inheritedGroupId }: Props = $props();
+	let { scopeType, scopeId, inheritedGroupId, includeOrgInherited = false }: Props = $props();
 
 	let secrets = $state<SecretMetaView[]>([]);
-	let inheritedSecrets = $state<SecretMetaView[]>([]);
+	let orgSecrets = $state<SecretMetaView[]>([]);
+	let groupSecrets = $state<SecretMetaView[]>([]);
 	let name = $state('');
 	let value = $state('');
 	let reveal = $state(false);
@@ -24,17 +26,48 @@
 	let errorMsg = $state<string | null>(null);
 
 	const localNames = $derived(new Set(secrets.map((s) => s.name)));
+	const groupNames = $derived(new Set(groupSecrets.map((s) => s.name)));
+
+	const inheritedRows = $derived.by(() => {
+		const rows: Array<{
+			id: string;
+			name: string;
+			source: 'org' | 'group';
+			overridden: boolean;
+		}> = [];
+		for (const s of groupSecrets) {
+			rows.push({
+				id: `group:${s.id}`,
+				name: s.name,
+				source: 'group',
+				overridden: localNames.has(s.name)
+			});
+		}
+		for (const s of orgSecrets) {
+			rows.push({
+				id: `org:${s.id}`,
+				name: s.name,
+				source: 'org',
+				overridden: localNames.has(s.name) || groupNames.has(s.name)
+			});
+		}
+		return rows;
+	});
 
 	async function load() {
 		try {
-			const [own, grp] = await Promise.all([
+			const [own, org, grp] = await Promise.all([
 				listSecrets(scopeType, scopeId),
+				includeOrgInherited && scopeType !== 'org'
+					? listSecrets('org', 'default')
+					: Promise.resolve([]),
 				scopeType === 'node' && inheritedGroupId
 					? listSecrets('group', inheritedGroupId)
 					: Promise.resolve([])
 			]);
 			secrets = own;
-			inheritedSecrets = grp;
+			orgSecrets = org;
+			groupSecrets = grp;
 			errorMsg = null;
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'failed to load secrets';
@@ -45,6 +78,7 @@
 		void scopeType;
 		void scopeId;
 		void inheritedGroupId;
+		void includeOrgInherited;
 		void load();
 	});
 
@@ -209,10 +243,10 @@
 		</Card.Content>
 	</Card.Root>
 
-	{#if inheritedSecrets.length > 0}
+	{#if inheritedRows.length > 0}
 		<Card.Root class="shadow-none">
 			<Card.Header class="border-b pb-3">
-				<Card.Title class="text-sm text-muted-foreground">Inherited Group Secrets</Card.Title>
+				<Card.Title class="text-sm text-muted-foreground">Inherited Secrets</Card.Title>
 			</Card.Header>
 			<Card.Content class="p-0">
 				<Table.Root>
@@ -220,24 +254,24 @@
 						<Table.Row>
 							<Table.Head>Name</Table.Head>
 							<Table.Head>Mount Path</Table.Head>
-							<Table.Head>Status</Table.Head>
+							<Table.Head>Source</Table.Head>
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each inheritedSecrets as s (s.id)}
+						{#each inheritedRows as s (s.id)}
 							<Table.Row>
 								<Table.Cell class="font-mono text-xs text-muted-foreground">{s.name}</Table.Cell>
 								<Table.Cell class="font-mono text-xs text-muted-foreground">
 									/run/deskix-secrets/{s.name}
 								</Table.Cell>
 								<Table.Cell>
-									{#if localNames.has(s.name)}
+									{#if s.overridden}
 										<span class="border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400">
 											overridden
 										</span>
 									{:else}
 										<span class="border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-											group
+											{s.source}
 										</span>
 									{/if}
 								</Table.Cell>

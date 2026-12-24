@@ -1,6 +1,6 @@
 use crate::config::{
-    NodeConfig, clear_pending_alert, load_node_config, load_or_create_keypair, load_pending_alert,
-    save_node_config,
+    NodeConfig, clear_node_binding, clear_pending_alert, load_node_config, load_or_create_keypair,
+    load_pending_alert, save_node_config,
 };
 use crate::deploy::{self, DeployOutcome, DeployRequest, StartupRecovery};
 use crate::secrets;
@@ -14,6 +14,22 @@ use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, Notify, mpsc};
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 use tracing::{error, info, warn};
+
+enum SessionEnd {
+    Disconnected,
+    Revoked(String),
+}
+
+fn handle_revocation(data_dir: &Path, reason: &str) {
+    warn!(%reason, "node revoked by server; wiping RAM secrets and local binding");
+    let dir = secrets::secrets_dir();
+    let require_tmpfs = std::env::var_os("DESKIX_SECRETS_DIR").is_none();
+    match secrets::clear_secrets(&dir, require_tmpfs) {
+        Ok(removed) => info!(removed, dir = %dir.display(), "cleared RAM secrets"),
+        Err(e) => error!(%e, "failed to clear RAM secrets on revocation"),
+    }
+    clear_node_binding(data_dir);
+}
 
 async fn send_ws<S>(ws_tx: &mut S, text: String) -> Result<(), String>
 where
@@ -80,9 +96,13 @@ pub async fn run_service(data_dir: &Path) -> Result<(), String> {
         )
         .await
         {
-            Ok(()) => {
+            Ok(SessionEnd::Disconnected) => {
                 warn!("WebSocket closed cleanly; reconnecting...");
                 backoff = Duration::from_secs(1);
+            }
+            Ok(SessionEnd::Revoked(reason)) => {
+                warn!(%reason, "exiting dnode service after revocation");
+                return Ok(());
             }
             Err(e) => {
                 error!(%e, "connection failed; retrying in {}s", backoff.as_secs());
@@ -111,7 +131,7 @@ async fn connect_and_serve(
     rolled_back_ids: &Arc<Mutex<HashSet<String>>>,
     reconnect_notify: &Arc<Notify>,
     pending_health_ack: &mut Option<(String, String)>,
-) -> Result<(), String> {
+) -> Result<SessionEnd, String> {
     let (ws_stream, _) = connect_async(ws_url)
         .await
         .map_err(|e| format!("ws connect: {e}"))?;
@@ -181,6 +201,10 @@ async fn connect_and_serve(
             {
                 warn!(%e, "failed to persist pinned server keys");
             }
+        }
+        Ok(ServerMessage::Revoke { reason }) => {
+            handle_revocation(data_dir, &reason);
+            return Ok(SessionEnd::Revoked(reason));
         }
         Ok(ServerMessage::AuthError { reason }) => return Err(format!("auth rejected: {reason}")),
         _ => return Err("unexpected auth response from server".into()),
@@ -355,11 +379,15 @@ async fn connect_and_serve(
                                     }
                                 });
                             }
+                            Ok(ServerMessage::Revoke { reason }) => {
+                                handle_revocation(data_dir, &reason);
+                                return Ok(SessionEnd::Revoked(reason));
+                            }
                             Ok(msg) => tracing::debug!(?msg, "received server message"),
                             Err(e) => warn!(?e, "invalid server websocket message"),
                         }
                     }
-                    Some(Ok(Message::Close(_))) | None => return Ok(()),
+                    Some(Ok(Message::Close(_))) | None => return Ok(SessionEnd::Disconnected),
                     Some(Ok(_)) => {}
                     Some(Err(e)) => return Err(format!("ws error: {e}")),
                 }

@@ -80,7 +80,8 @@ pub async fn push_secrets_to_node(state: &AppState, node_id: &str, send_if_empty
     let rows = match sqlx::query(
         "SELECT scope_type, name, nonce_hex, ciphertext_hex
          FROM secrets
-         WHERE (scope_type = 'group' AND scope_id = ?)
+         WHERE (scope_type = 'org' AND scope_id = 'default')
+            OR (scope_type = 'group' AND scope_id = ?)
             OR (scope_type = 'node' AND scope_id = ?)",
     )
     .bind(&group_id)
@@ -95,8 +96,9 @@ pub async fn push_secrets_to_node(state: &AppState, node_id: &str, send_if_empty
         }
     };
 
-    // Node-scoped secrets override group-scoped secrets with the same name.
+    // Precedence: org -> group -> node (more specific overrides broader).
     let mut merged: BTreeMap<String, String> = BTreeMap::new();
+    let mut group_overrides: Vec<(String, String)> = Vec::new();
     let mut node_overrides: Vec<(String, String)> = Vec::new();
     for row in rows {
         let scope_type: String = row.get("scope_type");
@@ -111,11 +113,16 @@ pub async fn push_secrets_to_node(state: &AppState, node_id: &str, send_if_empty
             warn!(%node_id, %name, "secret is not valid UTF-8");
             continue;
         };
-        if scope_type == "node" {
-            node_overrides.push((name, value));
-        } else {
-            merged.insert(name, value);
+        match scope_type.as_str() {
+            "node" => node_overrides.push((name, value)),
+            "group" => group_overrides.push((name, value)),
+            _ => {
+                merged.insert(name, value);
+            }
         }
+    }
+    for (name, value) in group_overrides {
+        merged.insert(name, value);
     }
     for (name, value) in node_overrides {
         merged.insert(name, value);
@@ -205,6 +212,16 @@ pub async fn push_desired_generation_if_needed(state: &AppState, node_id: &str) 
 
 pub async fn push_secrets_for_scope(state: &AppState, scope_type: &str, scope_id: &str) {
     match scope_type {
+        "org" => {
+            let rows = sqlx::query("SELECT id FROM nodes")
+                .fetch_all(&state.db)
+                .await
+                .unwrap_or_default();
+            for row in rows {
+                let nid: String = row.get("id");
+                push_secrets_to_node(state, &nid, true).await;
+            }
+        }
         "node" => push_secrets_to_node(state, scope_id, true).await,
         "group" => {
             let rows = sqlx::query("SELECT id FROM nodes WHERE group_id = ?")
@@ -293,7 +310,42 @@ async fn handle_node_socket_with_timeout(
         .await
     {
         Ok(Some(r)) => r,
-        _ => {
+        Ok(None) => {
+            if let Ok(Some(rev)) = sqlx::query(
+                "SELECT public_key, reason FROM revoked_keys WHERE node_id = ?",
+            )
+            .bind(&node_id)
+            .fetch_optional(&state.db)
+            .await
+            {
+                let rev_pub: String = rev.get("public_key");
+                if verify_hex(&rev_pub, nonce.as_bytes(), &signature).is_ok() {
+                    let reason: String = rev.get("reason");
+                    let msg_reason = if reason.trim().is_empty() {
+                        "node revoked".to_string()
+                    } else {
+                        reason
+                    };
+                    let _ = send_msg(
+                        &mut ws_tx,
+                        &ServerMessage::Revoke { reason: msg_reason },
+                    )
+                    .await;
+                    let _ = ws_tx.send(Message::Close(None)).await;
+                    info!(%node_id, "sent revoke directive to revoked node on reconnect");
+                    return;
+                }
+            }
+            let _ = send_msg(
+                &mut ws_tx,
+                &ServerMessage::AuthError {
+                    reason: "unknown or unbound node".into(),
+                },
+            )
+            .await;
+            return;
+        }
+        Err(_) => {
             let _ = send_msg(
                 &mut ws_tx,
                 &ServerMessage::AuthError {
@@ -363,7 +415,12 @@ async fn handle_node_socket_with_timeout(
             outgoing = rx.recv() => {
                 match outgoing {
                     Some(msg) => {
+                        let is_revoke = matches!(msg, ServerMessage::Revoke { .. });
                         if send_msg(&mut ws_tx, &msg).await.is_err() {
+                            break;
+                        }
+                        if is_revoke {
+                            let _ = ws_tx.send(Message::Close(None)).await;
                             break;
                         }
                     }
@@ -754,6 +811,141 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(row_off.get::<String, _>("status"), "offline");
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn merges_org_group_node_secrets_precedence() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, status, created_at)
+             VALUES ('n1', 'host-1', 'default', 'pk1', 'online', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let data_dir =
+            std::env::temp_dir().join(format!("deskix-ws-sec-{}", uuid::Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        let state = AppState::new(db, keys, data_dir.clone(), ".".into(), None);
+
+        let entries = [
+            ("org", "default", "shared", "from-org"),
+            ("org", "default", "only_org", "org-val"),
+            ("group", "default", "shared", "from-group"),
+            ("group", "default", "node_over", "group-val"),
+            ("node", "n1", "node_over", "node-val"),
+        ];
+        for (i, (st, si, name, val)) in entries.into_iter().enumerate() {
+            let (nonce, ct) = state.keys.encrypt_secret(val.as_bytes()).unwrap();
+            sqlx::query(
+                "INSERT INTO secrets (id, scope_type, scope_id, name, nonce_hex, ciphertext_hex, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?, 1)",
+            )
+            .bind(format!("s{i}"))
+            .bind(st)
+            .bind(si)
+            .bind(name)
+            .bind(nonce)
+            .bind(ct)
+            .execute(&state.db)
+            .await
+            .unwrap();
+        }
+
+        let (tx, mut rx) = mpsc::channel::<ServerMessage>(4);
+        state.live_nodes.write().await.insert("n1".into(), tx);
+        push_secrets_to_node(&state, "n1", true).await;
+
+        let Some(ServerMessage::SecretEnvelope { secrets, .. }) = rx.recv().await else {
+            panic!("expected SecretEnvelope");
+        };
+        let map: BTreeMap<String, String> =
+            secrets.into_iter().map(|s| (s.name, s.value)).collect();
+        assert_eq!(map.get("only_org").map(String::as_str), Some("org-val"));
+        assert_eq!(map.get("shared").map(String::as_str), Some("from-group"));
+        assert_eq!(map.get("node_over").map(String::as_str), Some("node-val"));
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn offline_revoked_node_receives_revoke_frame_on_reconnect() {
+        use deskix_lib::crypto::{generate_keypair, sign_hex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let kp = generate_keypair().unwrap();
+        sqlx::query(
+            "INSERT INTO revoked_keys (public_key, node_id, hostname, revoked_by, reason, revoked_at)
+             VALUES (?, 'n-rev', 'rev-host', 'admin', 'lost laptop', 1)",
+        )
+        .bind(&kp.public_key)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let data_dir =
+            std::env::temp_dir().join(format!("deskix-ws-rev-{}", uuid::Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        let state = AppState::new(db, keys, data_dir.clone(), ".".into(), None);
+
+        let app = axum::Router::new()
+            .route("/ws/node", axum::routing::get(node_ws_handler))
+            .with_state(state);
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "GET /ws/node HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut hdr_buf = Vec::new();
+        let mut tmp = [0u8; 1];
+        while !hdr_buf.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut tmp).await.unwrap();
+            hdr_buf.push(tmp[0]);
+        }
+
+        let challenge_raw = read_server_text_frame(&mut stream).await;
+        let ServerMessage::AuthChallenge { nonce } =
+            serde_json::from_str(&challenge_raw).unwrap()
+        else {
+            panic!("expected AuthChallenge");
+        };
+        let sig = sign_hex(&kp.secret_key, nonce.as_bytes()).unwrap();
+        let resp_json = serde_json::to_string(&NodeMessage::AuthResponse {
+            node_id: "n-rev".into(),
+            signature: sig,
+        })
+        .unwrap();
+        stream
+            .write_all(&build_masked_text_frame(resp_json.as_bytes()))
+            .await
+            .unwrap();
+
+        let reply_raw = read_server_text_frame(&mut stream).await;
+        let reply: ServerMessage = serde_json::from_str(&reply_raw).unwrap();
+        match reply {
+            ServerMessage::Revoke { reason } => assert_eq!(reason, "lost laptop"),
+            other => panic!("expected Revoke, got {other:?}"),
+        }
 
         srv.abort();
         let _ = std::fs::remove_dir_all(&data_dir);

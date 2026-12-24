@@ -182,6 +182,9 @@ pub enum ServerMessage {
         secrets: Vec<SecretItem>,
     },
     LogChunk(LogChunk),
+    Revoke {
+        reason: String,
+    },
     Pong,
 }
 
@@ -387,6 +390,39 @@ pub struct AuditLogView {
     pub target: String,
     pub details: String,
     pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrgSettingsView {
+    pub name: String,
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    pub custom_nix: String,
+    #[serde(default)]
+    pub channel: String,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateOrgSettingsRequest {
+    #[serde(default)]
+    pub name: Option<String>,
+    pub policy: Policy,
+    #[serde(default)]
+    pub custom_nix: Option<String>,
+    #[serde(default)]
+    pub channel: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RevokedKeyView {
+    pub public_key: String,
+    pub node_id: String,
+    pub hostname: String,
+    pub revoked_by: String,
+    pub reason: String,
+    pub revoked_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

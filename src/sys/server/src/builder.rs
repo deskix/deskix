@@ -54,6 +54,45 @@ pub fn validate_channel(channel: &str) -> Result<String, String> {
     }
 }
 
+pub fn validate_group_channel(channel: &str) -> Result<String, String> {
+    if channel.trim().is_empty() {
+        return Ok(String::new());
+    }
+    validate_channel(channel)
+}
+
+pub fn resolve_effective_channel(org_channel: &str, group_channel: &str) -> Result<String, String> {
+    if group_channel.trim().is_empty() {
+        validate_channel(org_channel)
+    } else {
+        validate_channel(group_channel)
+    }
+}
+
+async fn load_org_baseline(db: &sqlx::SqlitePool) -> Result<(Policy, String, String), String> {
+    let row = sqlx::query(
+        "SELECT policy_json, custom_nix, channel FROM org_settings WHERE id = 'default'",
+    )
+    .fetch_optional(db)
+    .await
+    .map_err(|e| format!("db: {e}"))?;
+
+    if let Some(row) = row {
+        let p_str: String = row.get("policy_json");
+        let policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
+        let custom_nix: String = row.get("custom_nix");
+        let channel: String = row.get("channel");
+        let resolved_channel = if channel.trim().is_empty() {
+            "nixos-26.05".into()
+        } else {
+            channel
+        };
+        Ok((policy, custom_nix, resolved_channel))
+    } else {
+        Ok((Policy::default(), String::new(), "nixos-26.05".into()))
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DraftOverride {
     pub policy: Option<Policy>,
@@ -212,113 +251,168 @@ pub async fn load_and_stage_with_override(
     job_slug: &str,
     draft: Option<&DraftOverride>,
 ) -> Result<StagedTarget, String> {
-    let (policy, group_custom_nix, node_custom_nix, hardware_nix, raw_channel) = match target_type {
-        "group" => {
-            let row = sqlx::query(
-                "SELECT policy_json, custom_nix, channel FROM groups WHERE id = ?",
-            )
-            .bind(target_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(|e| format!("db: {e}"))?
-            .ok_or_else(|| format!("group not found: {target_id}"))?;
+    let (org_policy, org_custom_nix, org_channel) = load_org_baseline(&state.db).await?;
 
-            let p_str: String = row.get("policy_json");
-            let mut policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
-            let mut custom_nix: String = row.get("custom_nix");
-            let mut channel: String = row.get("channel");
-            let mut hardware_nix = String::new();
-            if let Some(ov) = draft {
-                if let Some(ref p) = ov.policy {
-                    policy = p.clone();
+    let (policy, org_custom, group_custom_nix, node_custom_nix, hardware_nix, channel) =
+        match target_type {
+            "org" => {
+                if target_id != "default" {
+                    return Err(format!("org target not found: {target_id}"));
                 }
-                if let Some(ref c) = ov.custom_nix {
-                    custom_nix = c.clone();
-                }
-                if let Some(ref hw) = ov.hardware_nix {
-                    hardware_nix = hw.clone();
-                }
-                if let Some(ref ch) = ov.channel {
-                    channel = ch.clone();
-                }
-            }
-            if draft.and_then(|ov| ov.hardware_nix.as_ref()).is_none() {
-                let hw_rows = sqlx::query("SELECT hardware_nix FROM nodes WHERE group_id = ?")
-                    .bind(target_id)
-                    .fetch_all(&state.db)
-                    .await
-                    .map_err(|e| format!("db: {e}"))?;
-                let mut unique_hw: Vec<String> = Vec::new();
-                for hw_row in hw_rows {
-                    let h: String = hw_row.get("hardware_nix");
-                    let t = h.trim();
-                    if !is_placeholder_or_empty_hardware(t)
-                        && !unique_hw.iter().any(|u| u.trim() == t)
-                    {
-                        unique_hw.push(h);
+                let mut policy = org_policy;
+                let mut custom_nix = org_custom_nix;
+                let mut raw_channel = org_channel;
+                if let Some(ov) = draft {
+                    if let Some(ref p) = ov.policy {
+                        policy = p.clone();
+                    }
+                    if let Some(ref c) = ov.custom_nix {
+                        custom_nix = c.clone();
+                    }
+                    if let Some(ref ch) = ov.channel {
+                        raw_channel = ch.clone();
                     }
                 }
-                if unique_hw.len() == 1 {
-                    hardware_nix = unique_hw.remove(0);
-                }
+                let channel = validate_channel(&raw_channel)?;
+                (
+                    policy,
+                    custom_nix,
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    channel,
+                )
             }
-            (policy, String::new(), custom_nix, hardware_nix, channel)
-        }
-        "node" => {
-            let node_row = sqlx::query(
-                "SELECT hostname, group_id, policy_json, custom_nix, hardware_nix FROM nodes WHERE id = ?",
-            )
-            .bind(target_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(|e| format!("db: {e}"))?
-            .ok_or_else(|| format!("node not found: {target_id}"))?;
+            "group" => {
+                let row = sqlx::query(
+                    "SELECT policy_json, custom_nix, channel FROM groups WHERE id = ?",
+                )
+                .bind(target_id)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(|e| format!("db: {e}"))?
+                .ok_or_else(|| format!("group not found: {target_id}"))?;
 
-            let group_id: String = node_row.get("group_id");
-            let group_row = sqlx::query(
-                "SELECT policy_json, custom_nix, channel FROM groups WHERE id = ?",
-            )
-            .bind(&group_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(|e| format!("db: {e}"))?
-            .ok_or_else(|| format!("group not found: {group_id}"))?;
-
-            let g_str: String = group_row.get("policy_json");
-            let n_str: String = node_row.get("policy_json");
-            let g_policy: Policy = serde_json::from_str(&g_str).unwrap_or_default();
-            let mut n_policy: Policy = serde_json::from_str(&n_str).unwrap_or_default();
-            let g_custom: String = group_row.get("custom_nix");
-            let mut n_custom: String = node_row.get("custom_nix");
-            let mut hardware_nix: String = node_row.get("hardware_nix");
-            let mut channel: String = group_row.get("channel");
-
-            if let Some(ov) = draft {
-                if let Some(ref p) = ov.policy {
-                    n_policy = p.clone();
+                let p_str: String = row.get("policy_json");
+                let mut group_policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
+                let mut custom_nix: String = row.get("custom_nix");
+                let mut group_channel: String = row.get("channel");
+                let mut hardware_nix = String::new();
+                if let Some(ov) = draft {
+                    if let Some(ref p) = ov.policy {
+                        group_policy = p.clone();
+                    }
+                    if let Some(ref c) = ov.custom_nix {
+                        custom_nix = c.clone();
+                    }
+                    if let Some(ref hw) = ov.hardware_nix {
+                        hardware_nix = hw.clone();
+                    }
+                    if let Some(ref ch) = ov.channel {
+                        group_channel = ch.clone();
+                    }
                 }
-                if let Some(ref c) = ov.custom_nix {
-                    n_custom = c.clone();
+                if draft.and_then(|ov| ov.hardware_nix.as_ref()).is_none() {
+                    let hw_rows = sqlx::query("SELECT hardware_nix FROM nodes WHERE group_id = ?")
+                        .bind(target_id)
+                        .fetch_all(&state.db)
+                        .await
+                        .map_err(|e| format!("db: {e}"))?;
+                    let mut unique_hw: Vec<String> = Vec::new();
+                    for hw_row in hw_rows {
+                        let h: String = hw_row.get("hardware_nix");
+                        let t = h.trim();
+                        if !is_placeholder_or_empty_hardware(t)
+                            && !unique_hw.iter().any(|u| u.trim() == t)
+                        {
+                            unique_hw.push(h);
+                        }
+                    }
+                    if unique_hw.len() == 1 {
+                        hardware_nix = unique_hw.remove(0);
+                    }
                 }
-                if let Some(ref hw) = ov.hardware_nix {
-                    hardware_nix = hw.clone();
-                }
-                if let Some(ref ch) = ov.channel {
-                    channel = ch.clone();
-                }
+                let merged = merge_policy(&org_policy, &group_policy);
+                let channel = resolve_effective_channel(&org_channel, &group_channel)?;
+                (
+                    merged,
+                    org_custom_nix,
+                    custom_nix,
+                    String::new(),
+                    hardware_nix,
+                    channel,
+                )
             }
+            "node" => {
+                let node_row = sqlx::query(
+                    "SELECT hostname, group_id, policy_json, custom_nix, hardware_nix FROM nodes WHERE id = ?",
+                )
+                .bind(target_id)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(|e| format!("db: {e}"))?
+                .ok_or_else(|| format!("node not found: {target_id}"))?;
 
-            let mut merged = merge_policy(&g_policy, &n_policy);
-            if merged.hostname.is_none() {
-                merged.hostname = Some(node_row.get("hostname"));
+                let group_id: String = node_row.get("group_id");
+                let group_row = sqlx::query(
+                    "SELECT policy_json, custom_nix, channel FROM groups WHERE id = ?",
+                )
+                .bind(&group_id)
+                .fetch_optional(&state.db)
+                .await
+                .map_err(|e| format!("db: {e}"))?
+                .ok_or_else(|| format!("group not found: {group_id}"))?;
+
+                let g_str: String = group_row.get("policy_json");
+                let n_str: String = node_row.get("policy_json");
+                let g_policy: Policy = serde_json::from_str(&g_str).unwrap_or_default();
+                let mut n_policy: Policy = serde_json::from_str(&n_str).unwrap_or_default();
+                let g_custom: String = group_row.get("custom_nix");
+                let mut n_custom: String = node_row.get("custom_nix");
+                let mut hardware_nix: String = node_row.get("hardware_nix");
+                let group_channel: String = group_row.get("channel");
+                let mut override_channel: Option<String> = None;
+
+                if let Some(ov) = draft {
+                    if let Some(ref p) = ov.policy {
+                        n_policy = p.clone();
+                    }
+                    if let Some(ref c) = ov.custom_nix {
+                        n_custom = c.clone();
+                    }
+                    if let Some(ref hw) = ov.hardware_nix {
+                        hardware_nix = hw.clone();
+                    }
+                    if let Some(ref ch) = ov.channel
+                        && !ch.trim().is_empty()
+                    {
+                        override_channel = Some(ch.clone());
+                    }
+                }
+
+                let org_and_group = merge_policy(&org_policy, &g_policy);
+                let mut merged = merge_policy(&org_and_group, &n_policy);
+                if merged.hostname.is_none() {
+                    merged.hostname = Some(node_row.get("hostname"));
+                }
+
+                let channel = match override_channel {
+                    Some(ref ch) => validate_channel(ch)?,
+                    None => resolve_effective_channel(&org_channel, &group_channel)?,
+                };
+
+                (
+                    merged,
+                    org_custom_nix,
+                    g_custom,
+                    n_custom,
+                    hardware_nix,
+                    channel,
+                )
             }
+            _ => return Err("target_type must be 'org', 'group', or 'node'".into()),
+        };
 
-            (merged, g_custom, n_custom, hardware_nix, channel)
-        }
-        _ => return Err("target_type must be 'group' or 'node'".into()),
-    };
-
-    let channel = validate_channel(&raw_channel)?;
     let policy_json = serde_json::to_string_pretty(&policy).map_err(|e| e.to_string())?;
     let safe_slug: String = job_slug
         .chars()
@@ -329,21 +423,29 @@ pub async fn load_and_stage_with_override(
         &workspace_dir,
         &state.repo_dir,
         &policy_json,
+        &org_custom,
         &group_custom_nix,
         &node_custom_nix,
         &hardware_nix,
     )?;
 
-    let custom_nix_snapshot = match (
-        group_custom_nix.trim().is_empty(),
-        node_custom_nix.trim().is_empty(),
-    ) {
-        (true, true) => String::new(),
-        (true, false) => node_custom_nix,
-        (false, true) => group_custom_nix,
-        (false, false) => format!(
-            "# group custom.nix\n{group_custom_nix}\n\n# node custom.nix\n{node_custom_nix}"
-        ),
+    let sections: Vec<(&str, &str)> = [
+        ("# org custom.nix", org_custom.as_str()),
+        ("# group custom.nix", group_custom_nix.as_str()),
+        ("# node custom.nix", node_custom_nix.as_str()),
+    ]
+    .into_iter()
+    .filter(|(_, content)| !content.trim().is_empty())
+    .collect();
+
+    let custom_nix_snapshot = match sections.as_slice() {
+        [] => String::new(),
+        [(_, single)] => (*single).to_string(),
+        many => many
+            .iter()
+            .map(|(header, content)| format!("{header}\n{content}"))
+            .collect::<Vec<_>>()
+            .join("\n\n"),
     };
 
     Ok(StagedTarget {
@@ -359,6 +461,7 @@ fn stage_workspace(
     workspace_dir: &Path,
     repo_dir: &Path,
     policy_json: &str,
+    org_custom_nix: &str,
     group_custom_nix: &str,
     node_custom_nix: &str,
     hardware_nix: &str,
@@ -371,6 +474,14 @@ fn stage_workspace(
 
     fs::write(workspace_dir.join("deskix-policy.json"), policy_json)
         .map_err(|e| format!("write deskix-policy.json: {e}"))?;
+
+    let org_custom_content = if org_custom_nix.trim().is_empty() {
+        "{ ... }: {}\n"
+    } else {
+        org_custom_nix
+    };
+    fs::write(workspace_dir.join("org-custom.nix"), org_custom_content)
+        .map_err(|e| format!("write org-custom.nix: {e}"))?;
 
     let group_custom_content = if group_custom_nix.trim().is_empty() {
         "{ ... }: {}\n"
@@ -415,6 +526,7 @@ let
     modules = [
       ./module.nix
       ./hardware.nix
+      ./org-custom.nix
       ./group-custom.nix
       ./custom.nix
       {
@@ -976,6 +1088,91 @@ mod tests {
             .await
             .unwrap();
         assert!(staged.hardware_nix.contains("qemu-vm.nix"));
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn validates_group_channel_inherit_and_commit_pin() {
+        assert_eq!(validate_group_channel("").unwrap(), "");
+        assert_eq!(validate_group_channel("   ").unwrap(), "");
+        assert_eq!(validate_group_channel("stable").unwrap(), "nixos-26.05");
+        let rev = "0123456789abcdef0123456789abcdef01234567";
+        assert_eq!(validate_group_channel(rev).unwrap(), rev);
+        assert!(validate_group_channel("../bad").is_err());
+        assert_eq!(resolve_effective_channel(rev, "").unwrap(), rev);
+        assert_eq!(
+            resolve_effective_channel(rev, "nixos-unstable").unwrap(),
+            "nixos-unstable"
+        );
+    }
+
+    #[tokio::test]
+    async fn stages_org_group_node_inheritance_and_channel_fallback() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+
+        let rev = "abcdef0123456789abcdef0123456789abcdef01";
+        sqlx::query(
+            "UPDATE org_settings
+             SET policy_json = '{\"apps\":[\"curl\"],\"ssh\":{\"passwordAuthentication\":false}}',
+                 custom_nix = '{ ... }: { time.timeZone = \"UTC\"; }',
+                 channel = ?
+             WHERE id = 'default'",
+        )
+        .bind(rev)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO groups (id, name, policy_json, custom_nix, channel, created_at)
+             VALUES ('eng', 'Eng', '{\"apps\":[\"git\"]}', '{ ... }: { programs.git.enable = true; }', '', 1),
+                    ('edge', 'Edge', '{\"apps\":[\"jq\"]}', '', 'nixos-unstable', 2)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, policy_json, custom_nix, status, created_at)
+             VALUES ('n1', 'dev-1', 'eng', 'pk1', '{\"apps\":[\"btop\"]}', '{ ... }: { networking.domain = \"local\"; }', 'offline', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let data_dir =
+            std::env::temp_dir().join(format!("deskix-org-stage-test-{}", Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        let repo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let state = AppState::new(db, keys, data_dir.clone(), repo_dir, None);
+
+        let staged = load_and_stage(&state, "node", "n1", "eval-org-3way")
+            .await
+            .unwrap();
+        let merged: Policy = serde_json::from_str(&staged.policy_json).unwrap();
+        assert_eq!(merged.apps, vec!["curl", "git", "btop"]);
+        assert_eq!(merged.ssh.unwrap().password_authentication, Some(false));
+        assert_eq!(staged.channel, rev);
+        assert!(staged.custom_nix.contains("# org custom.nix"));
+        assert!(staged.custom_nix.contains("# group custom.nix"));
+        assert!(staged.custom_nix.contains("# node custom.nix"));
+
+        let org_nix = fs::read_to_string(staged.workspace_dir.join("org-custom.nix")).unwrap();
+        assert!(org_nix.contains("timeZone"));
+        let default_nix = fs::read_to_string(staged.workspace_dir.join("default.nix")).unwrap();
+        assert!(default_nix.contains("./org-custom.nix"));
+
+        let edge_staged = load_and_stage(&state, "group", "edge", "eval-edge")
+            .await
+            .unwrap();
+        assert_eq!(edge_staged.channel, "nixos-unstable");
+        let edge_policy: Policy = serde_json::from_str(&edge_staged.policy_json).unwrap();
+        assert_eq!(edge_policy.apps, vec!["curl", "jq"]);
+
         let _ = fs::remove_dir_all(&data_dir);
     }
 }

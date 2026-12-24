@@ -5,13 +5,17 @@
 	import type { GroupView, Policy } from '#lib/types.js';
 
 	interface Props {
-		targetType: 'group' | 'node';
+		targetType: 'org' | 'group' | 'node';
 		policy: Policy;
 		inheritedPolicy?: Policy;
+		orgPolicy?: Policy;
+		orgChannel?: string;
+		orgName?: string;
 		channel?: string;
 		groupId?: string;
 		groups?: GroupView[];
 		onPolicyChange: (next: Policy) => void;
+		onOrgNameChange?: (name: string) => void;
 		onChannelChange?: (ch: string) => void;
 		onGroupChange?: (gid: string) => void;
 		onOpenPackageSearch: () => void;
@@ -21,10 +25,14 @@
 		targetType,
 		policy,
 		inheritedPolicy,
+		orgPolicy,
+		orgChannel = 'nixos-26.05',
+		orgName = '',
 		channel = 'nixos-26.05',
 		groupId = '',
 		groups = [],
 		onPolicyChange,
+		onOrgNameChange,
 		onChannelChange,
 		onGroupChange,
 		onOpenPackageSearch
@@ -37,45 +45,57 @@
 	const quickTcpPorts = [22, 80, 443, 8080];
 	const quickUdpPorts = [51820];
 	const gcPresets = ['7d', '14d', '30d'];
-	const driverOptions = $derived(
-		targetType === 'node'
-			? [
-					{ value: '__inherit__', label: 'Inherit' },
-					{ value: '', label: 'None' },
-					{ value: 'nvidia', label: 'nvidia' },
-					{ value: 'nvidia-open', label: 'nvidia-open' },
-					{ value: 'amd', label: 'amd' },
-					{ value: 'intel', label: 'intel' }
-				]
-			: [
-					{ value: '', label: 'None' },
-					{ value: 'nvidia', label: 'nvidia' },
-					{ value: 'nvidia-open', label: 'nvidia-open' },
-					{ value: 'amd', label: 'amd' },
-					{ value: 'intel', label: 'intel' }
-				]
-	);
+	const unsetLabel = $derived(targetType === 'org' ? 'Default' : 'Inherit');
+
+	const driverOptions = $derived([
+		{ value: '__inherit__', label: unsetLabel },
+		{ value: '', label: 'None' },
+		{ value: 'nvidia', label: 'nvidia' },
+		{ value: 'nvidia-open', label: 'nvidia-open' },
+		{ value: 'amd', label: 'amd' },
+		{ value: 'intel', label: 'intel' }
+	]);
+
+	function stringSource(list: string[] | undefined, value: string): 'org' | 'group' {
+		if (targetType === 'group') return 'org';
+		return list?.includes(value) ? 'org' : 'group';
+	}
+
+	function portSource(list: number[] | undefined, value: number): 'org' | 'group' {
+		if (targetType === 'group') return 'org';
+		return list?.includes(value) ? 'org' : 'group';
+	}
 
 	const localApps = $derived(policy.apps ?? []);
 	const localFlatpaks = $derived(policy.flatpaks ?? []);
 	const inheritedApps = $derived(
-		(inheritedPolicy?.apps ?? []).filter((a) => !localApps.includes(a))
+		(inheritedPolicy?.apps ?? [])
+			.filter((a) => !localApps.includes(a))
+			.map((name) => ({ name, source: stringSource(orgPolicy?.apps, name) }))
 	);
 	const inheritedFlatpaks = $derived(
-		(inheritedPolicy?.flatpaks ?? []).filter((a) => !localFlatpaks.includes(a))
+		(inheritedPolicy?.flatpaks ?? [])
+			.filter((a) => !localFlatpaks.includes(a))
+			.map((name) => ({ name, source: stringSource(orgPolicy?.flatpaks, name) }))
 	);
 
 	const localTcp = $derived(policy.network?.firewall?.allowedTCPPorts ?? []);
 	const localUdp = $derived(policy.network?.firewall?.allowedUDPPorts ?? []);
 	const inheritedTcp = $derived(
-		(inheritedPolicy?.network?.firewall?.allowedTCPPorts ?? []).filter(
-			(p) => !localTcp.includes(p)
-		)
+		(inheritedPolicy?.network?.firewall?.allowedTCPPorts ?? [])
+			.filter((p) => !localTcp.includes(p))
+			.map((port) => ({
+				port,
+				source: portSource(orgPolicy?.network?.firewall?.allowedTCPPorts, port)
+			}))
 	);
 	const inheritedUdp = $derived(
-		(inheritedPolicy?.network?.firewall?.allowedUDPPorts ?? []).filter(
-			(p) => !localUdp.includes(p)
-		)
+		(inheritedPolicy?.network?.firewall?.allowedUDPPorts ?? [])
+			.filter((p) => !localUdp.includes(p))
+			.map((port) => ({
+				port,
+				source: portSource(orgPolicy?.network?.firewall?.allowedUDPPorts, port)
+			}))
 	);
 
 	const fwEnable = $derived(policy.network?.firewall?.enable);
@@ -84,9 +104,7 @@
 	const gcValue = $derived(policy.stability?.gcOlderThan ?? '');
 	const limitValue = $derived(policy.stability?.configurationLimit);
 	const gpuDriver = $derived(
-		targetType === 'node' && policy.gpu?.driver === undefined
-			? '__inherit__'
-			: (policy.gpu?.driver ?? '')
+		policy.gpu?.driver === undefined ? '__inherit__' : (policy.gpu?.driver ?? '')
 	);
 	const gpuCuda = $derived(Boolean(policy.gpu?.cuda));
 
@@ -244,10 +262,10 @@
 					<div class="text-xs text-muted-foreground">None</div>
 				{:else}
 					<div class="flex flex-wrap gap-1.5">
-						{#each inheritedApps as app (app)}
+						{#each inheritedApps as app (app.name)}
 							<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-								{app}
-								<span class="text-[10px]">group</span>
+								{app.name}
+								<span class="text-[10px]">{app.source}</span>
 							</span>
 						{/each}
 						{#each localApps as app (app)}
@@ -275,10 +293,10 @@
 					<div class="text-xs text-muted-foreground">None</div>
 				{:else}
 					<div class="flex flex-wrap gap-1.5">
-						{#each inheritedFlatpaks as app (app)}
+						{#each inheritedFlatpaks as app (app.name)}
 							<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-								{app}
-								<span class="text-[10px]">group</span>
+								{app.name}
+								<span class="text-[10px]">{app.source}</span>
 							</span>
 						{/each}
 						{#each localFlatpaks as app (app)}
@@ -308,17 +326,15 @@
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<span class="text-xs text-muted-foreground">Firewall</span>
 				<div class="flex items-center border">
-					{#if targetType === 'node'}
-						<button
-							type="button"
-							class="px-2.5 py-1 text-xs {fwEnable === undefined
-								? 'bg-primary text-primary-foreground'
-								: 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => setFirewallEnable(undefined)}
-						>
-							Inherit
-						</button>
-					{/if}
+					<button
+						type="button"
+						class="px-2.5 py-1 text-xs {fwEnable === undefined
+							? 'bg-primary text-primary-foreground'
+							: 'text-muted-foreground hover:text-foreground'}"
+						onclick={() => setFirewallEnable(undefined)}
+					>
+						{unsetLabel}
+					</button>
 					<button
 						type="button"
 						class="px-2.5 py-1 text-xs {fwEnable === true
@@ -366,9 +382,9 @@
 					</div>
 				</div>
 				<div class="flex flex-wrap items-center gap-1.5">
-					{#each inheritedTcp as p (p)}
+					{#each inheritedTcp as item (item.port)}
 						<span class="border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-							{p} <span class="text-[10px]">group</span>
+							{item.port} <span class="text-[10px]">{item.source}</span>
 						</span>
 					{/each}
 					{#each localTcp as p (p)}
@@ -421,9 +437,9 @@
 					</div>
 				</div>
 				<div class="flex flex-wrap items-center gap-1.5">
-					{#each inheritedUdp as p (p)}
+					{#each inheritedUdp as item (item.port)}
 						<span class="border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-							{p} <span class="text-[10px]">group</span>
+							{item.port} <span class="text-[10px]">{item.source}</span>
 						</span>
 					{/each}
 					{#each localUdp as p (p)}
@@ -466,17 +482,15 @@
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<span class="text-xs text-muted-foreground">Enable OpenSSH</span>
 				<div class="flex items-center border">
-					{#if targetType === 'node'}
-						<button
-							type="button"
-							class="px-2.5 py-1 text-xs {sshEnable === undefined
-								? 'bg-primary text-primary-foreground'
-								: 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => setSshField('enable', undefined)}
-						>
-							Inherit
-						</button>
-					{/if}
+					<button
+						type="button"
+						class="px-2.5 py-1 text-xs {sshEnable === undefined
+							? 'bg-primary text-primary-foreground'
+							: 'text-muted-foreground hover:text-foreground'}"
+						onclick={() => setSshField('enable', undefined)}
+					>
+						{unsetLabel}
+					</button>
 					<button
 						type="button"
 						class="px-2.5 py-1 text-xs {sshEnable === true
@@ -508,17 +522,15 @@
 					{/if}
 				</div>
 				<div class="flex items-center border">
-					{#if targetType === 'node'}
-						<button
-							type="button"
-							class="px-2.5 py-1 text-xs {sshPassAuth === undefined
-								? 'bg-primary text-primary-foreground'
-								: 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => setSshField('passwordAuthentication', undefined)}
-						>
-							Inherit
-						</button>
-					{/if}
+					<button
+						type="button"
+						class="px-2.5 py-1 text-xs {sshPassAuth === undefined
+							? 'bg-primary text-primary-foreground'
+							: 'text-muted-foreground hover:text-foreground'}"
+						onclick={() => setSshField('passwordAuthentication', undefined)}
+					>
+						{unsetLabel}
+					</button>
 					<button
 						type="button"
 						class="px-2.5 py-1 text-xs {sshPassAuth === true
@@ -547,28 +559,44 @@
 			<Card.Title class="text-sm">Stability & System</Card.Title>
 		</Card.Header>
 		<Card.Content class="grid gap-4 pt-4 sm:grid-cols-2">
-			<label class="space-y-1.5">
-				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-					Hostname Override
-				</span>
-				<input
-					type="text"
-					value={policy.hostname ?? ''}
-					oninput={(e) => setHostname((e.currentTarget as HTMLInputElement).value)}
-					placeholder={targetType === 'node' ? 'keep node hostname' : 'optional'}
-					class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
-				/>
-			</label>
-
-			{#if targetType === 'group'}
+			{#if targetType === 'org'}
 				<label class="space-y-1.5">
 					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-						Nix Channel
+						Org Name
+					</span>
+					<input
+						type="text"
+						value={orgName}
+						oninput={(e) => onOrgNameChange?.((e.currentTarget as HTMLInputElement).value)}
+						placeholder="Organization"
+						class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring"
+					/>
+				</label>
+			{:else}
+				<label class="space-y-1.5">
+					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
+						Hostname Override
+					</span>
+					<input
+						type="text"
+						value={policy.hostname ?? ''}
+						oninput={(e) => setHostname((e.currentTarget as HTMLInputElement).value)}
+						placeholder={targetType === 'node' ? 'keep node hostname' : 'optional'}
+						class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+					/>
+				</label>
+			{/if}
+
+			{#if targetType === 'org'}
+				<label class="space-y-1.5">
+					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
+						Default Nix Channel
 					</span>
 					<input
 						type="text"
 						list="deskix-channel-list"
 						value={channel}
+						placeholder="nixos-26.05 or commit rev"
 						oninput={(e) => onChannelChange?.((e.currentTarget as HTMLInputElement).value)}
 						class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
 					/>
@@ -577,6 +605,35 @@
 						<option value="nixos-unstable"></option>
 					</datalist>
 				</label>
+			{:else if targetType === 'group'}
+				<div class="space-y-1.5">
+					<div class="flex items-center justify-between">
+						<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
+							Nix Channel
+						</span>
+						{#if channel}
+							<button
+								type="button"
+								class="text-[10px] text-muted-foreground hover:text-foreground"
+								onclick={() => onChannelChange?.('')}
+							>
+								Inherit
+							</button>
+						{/if}
+					</div>
+					<input
+						type="text"
+						list="deskix-channel-list"
+						value={channel}
+						placeholder="Inherit ({orgChannel || 'nixos-26.05'})"
+						oninput={(e) => onChannelChange?.((e.currentTarget as HTMLInputElement).value)}
+						class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+					/>
+					<datalist id="deskix-channel-list">
+						<option value="nixos-26.05"></option>
+						<option value="nixos-unstable"></option>
+					</datalist>
+				</div>
 			{:else}
 				<label class="space-y-1.5">
 					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">

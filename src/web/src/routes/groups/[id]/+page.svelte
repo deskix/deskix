@@ -4,6 +4,7 @@
 	import {
 		createBuild,
 		getGroup,
+		getOrg,
 		listGenerations,
 		listNodes,
 		updateGroupPolicy
@@ -19,10 +20,11 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { cleanPolicyForSave, clonePolicy, shortGen } from '#lib/policy.js';
-	import type { GenerationView, GroupView, NodeView, Policy } from '#lib/types.js';
+	import type { GenerationView, GroupView, NodeView, OrgSettingsView, Policy } from '#lib/types.js';
 
 	const groupId = $derived(page.params.id ?? '');
 
+	let org = $state<OrgSettingsView | null>(null);
 	let group = $state<GroupView | null>(null);
 	let groupNodes = $state<NodeView[]>([]);
 	let generations = $state<GenerationView[]>([]);
@@ -32,8 +34,10 @@
 	let draftPolicy = $state<Policy>({});
 	let savedCustomNix = $state('');
 	let draftCustomNix = $state('');
-	let savedChannel = $state('nixos-26.05');
-	let draftChannel = $state('nixos-26.05');
+	let savedChannel = $state('');
+	let draftChannel = $state('');
+
+	const effectiveChannel = $derived(draftChannel || org?.channel || 'nixos-26.05');
 
 	let loading = $state(true);
 	let saving = $state(false);
@@ -73,11 +77,13 @@
 	async function loadAll(syncDraft: boolean) {
 		if (!groupId) return;
 		try {
-			const [g, allNodes, gens] = await Promise.all([
+			const [o, g, allNodes, gens] = await Promise.all([
+				getOrg().catch(() => null),
 				getGroup(groupId),
 				listNodes(),
 				listGenerations('group', groupId)
 			]);
+			org = o;
 			group = g;
 			groupNodes = allNodes.filter((n) => n.group_id === groupId);
 			generations = gens;
@@ -86,8 +92,8 @@
 				draftPolicy = clonePolicy(g.policy);
 				savedCustomNix = g.custom_nix ?? '';
 				draftCustomNix = g.custom_nix ?? '';
-				savedChannel = g.channel || 'nixos-26.05';
-				draftChannel = g.channel || 'nixos-26.05';
+				savedChannel = g.channel ?? '';
+				draftChannel = g.channel ?? '';
 			}
 			errorMsg = null;
 		} catch (e) {
@@ -239,7 +245,7 @@
 					{/if}
 				</div>
 				<div class="font-mono text-[11px] text-muted-foreground">
-					{group.id} / {draftChannel} / {groupNodes.length}
+					{group.id} / {draftChannel ? effectiveChannel : `inherit (${effectiveChannel})`} / {groupNodes.length}
 					{groupNodes.length === 1 ? 'node' : 'nodes'}
 				</div>
 			</div>
@@ -305,6 +311,8 @@
 			<PolicyEditor
 				targetType="group"
 				policy={draftPolicy}
+				inheritedPolicy={org?.policy}
+				orgChannel={org?.channel || 'nixos-26.05'}
 				channel={draftChannel}
 				onPolicyChange={(next) => (draftPolicy = next)}
 				onChannelChange={(ch) => (draftChannel = ch)}
@@ -313,10 +321,11 @@
 		{:else if activeTab === 'nix'}
 			<RawNixEditor
 				customNix={draftCustomNix}
+				inheritedOrgCustomNix={org?.custom_nix}
 				onCustomNixChange={(next) => (draftCustomNix = next)}
 			/>
 		{:else if activeTab === 'secrets'}
-			<SecretsVault scopeType="group" scopeId={groupId} />
+			<SecretsVault scopeType="group" scopeId={groupId} includeOrgInherited={true} />
 		{:else if activeTab === 'generations'}
 			<GenerationsTimeline
 				targetType="group"
@@ -388,7 +397,9 @@
 			open={showPkgSearch}
 			selectedApps={draftPolicy.apps ?? []}
 			selectedFlatpaks={draftPolicy.flatpaks ?? []}
-			channel={draftChannel}
+			inheritedApps={org?.policy.apps ?? []}
+			inheritedFlatpaks={org?.policy.flatpaks ?? []}
+			channel={effectiveChannel}
 			onAddApp={addApp}
 			onRemoveApp={removeApp}
 			onAddFlatpak={addFlatpak}

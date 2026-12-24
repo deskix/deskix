@@ -164,6 +164,12 @@ pub fn clear_pending_alert(data_dir: &Path) {
     let _ = fs::remove_file(data_dir.join("pending_alert.json"));
 }
 
+pub fn clear_node_binding(data_dir: &Path) {
+    for name in ["node.json", "probation.json", "pending_alert.json"] {
+        let _ = fs::remove_file(data_dir.join(name));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,6 +221,39 @@ mod tests {
         clear_pending_alert(&dir);
         assert_eq!(load_pending_alert(&dir), None);
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_node_binding_removes_state_keeps_key() {
+        let dir = std::env::temp_dir().join(format!("deskix-unbind-test-{}", std::process::id()));
+        let _ = load_or_create_keypair(&dir).unwrap();
+        save_node_config(
+            &dir,
+            &NodeConfig {
+                server_url: "http://127.0.0.1:8080".into(),
+                node_id: "n1".into(),
+                group_id: "default".into(),
+                signing_pub: String::new(),
+                cache_pub: String::new(),
+                cache_token: String::new(),
+            },
+        )
+        .unwrap();
+        save_pending_alert(
+            &dir,
+            &PendingRollbackAlert {
+                generation_id: "g1".into(),
+                failed_store_path: "a".into(),
+                reverted_store_path: "b".into(),
+                reason: "r".into(),
+            },
+        )
+        .unwrap();
+        clear_node_binding(&dir);
+        assert!(dir.join("node.key").exists());
+        assert!(!dir.join("node.json").exists());
+        assert!(!dir.join("pending_alert.json").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

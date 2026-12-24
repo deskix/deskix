@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { createGroup, listGroups, listNodes } from '#lib/api.js';
+	import { createGroup, getOrg, listGroups, listNodes } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
@@ -8,9 +8,10 @@
 
 	let groups = $state<GroupView[]>([]);
 	let nodes = $state<NodeView[]>([]);
+	let orgChannel = $state('nixos-26.05');
 	let showCreate = $state(false);
 	let newName = $state('');
-	let newChannel = $state('nixos-26.05');
+	let newChannel = $state('');
 	let creating = $state(false);
 	let errorMsg = $state<string | null>(null);
 
@@ -24,9 +25,10 @@
 
 	async function load() {
 		try {
-			const [gList, nList] = await Promise.all([listGroups(), listNodes()]);
+			const [gList, nList, org] = await Promise.all([listGroups(), listNodes(), getOrg()]);
 			groups = gList;
 			nodes = nList;
+			orgChannel = org.channel || 'nixos-26.05';
 			errorMsg = null;
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'failed to load groups';
@@ -42,7 +44,7 @@
 		try {
 			await createGroup(name, newChannel);
 			newName = '';
-			newChannel = 'nixos-26.05';
+			newChannel = '';
 			showCreate = false;
 			await load();
 		} catch (err) {
@@ -97,6 +99,7 @@
 							bind:value={newChannel}
 							class="h-8 border bg-black px-2.5 text-xs outline-none focus:border-ring"
 						>
+							<option value="">Inherit ({orgChannel})</option>
 							<option value="nixos-26.05">nixos-26.05</option>
 							<option value="nixos-unstable">nixos-unstable</option>
 						</select>
@@ -139,9 +142,15 @@
 									<div class="font-mono text-[11px] text-muted-foreground">{g.id}</div>
 								</Table.Cell>
 								<Table.Cell>
-									<code class="border bg-black px-2 py-0.5 font-mono text-xs">
-										{g.channel || 'nixos-26.05'}
-									</code>
+									{#if g.channel}
+										<code class="border bg-black px-2 py-0.5 font-mono text-xs">
+											{g.channel}
+										</code>
+									{:else}
+										<code class="border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
+											inherit ({orgChannel})
+										</code>
+									{/if}
 								</Table.Cell>
 								<Table.Cell class="font-mono text-xs">
 									<span class={stats.online > 0 ? 'text-emerald-500' : 'text-muted-foreground'}>

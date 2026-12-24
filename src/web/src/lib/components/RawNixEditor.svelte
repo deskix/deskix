@@ -5,7 +5,9 @@
 
 	interface Props {
 		customNix?: string;
+		customTitle?: string;
 		onCustomNixChange?: (next: string) => void;
+		inheritedOrgCustomNix?: string;
 		inheritedCustomNix?: string;
 		hardwareNix?: string;
 		onHardwareNixChange?: (next: string) => void;
@@ -13,7 +15,9 @@
 
 	let {
 		customNix,
+		customTitle = 'custom.nix',
 		onCustomNixChange,
+		inheritedOrgCustomNix,
 		inheritedCustomNix,
 		hardwareNix,
 		onHardwareNixChange
@@ -40,6 +44,22 @@
 </script>
 
 <div class="space-y-4">
+	{#if inheritedOrgCustomNix && inheritedOrgCustomNix.trim().length > 0}
+		<Card.Root class="shadow-none">
+			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
+				<Card.Title class="font-mono text-xs text-muted-foreground">
+					org-custom.nix
+				</Card.Title>
+				<span class="border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+					read-only
+				</span>
+			</Card.Header>
+			<Card.Content class="p-0">
+				<pre class="max-h-48 overflow-auto bg-black p-3 font-mono text-xs text-muted-foreground">{inheritedOrgCustomNix}</pre>
+			</Card.Content>
+		</Card.Root>
+	{/if}
+
 	{#if inheritedCustomNix && inheritedCustomNix.trim().length > 0}
 		<Card.Root class="shadow-none">
 			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
@@ -59,7 +79,7 @@
 	{#if onCustomNixChange !== undefined && customNix !== undefined}
 		<Card.Root class="shadow-none">
 			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
-				<Card.Title class="font-mono text-sm">custom.nix</Card.Title>
+				<Card.Title class="font-mono text-sm">{customTitle}</Card.Title>
 				<span class="text-[11px] text-muted-foreground">{customLines} lines</span>
 			</Card.Header>
 			<Card.Content class="p-0">
