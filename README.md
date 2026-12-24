@@ -97,25 +97,6 @@ Common environment variables for `dserver`:
 - `DESKIX_COOKIE_SECURE`: force `Secure` flag on session cookies (`X-Forwarded-Proto: https` is also respected).
 - `DESKIX_FLAKE_REF` / `DESKIX_NIXPKGS_REF` / `DESKIX_NIX_SEARCH_URL`: optional overrides for build and search endpoints.
 
-## Repository layout
-
-```text
-deskix/
-├── flake.nix / flake.lock
-├── Cargo.toml / Cargo.lock
-├── LICENSE
-├── CHANGELOG.md
-└── src/
-    ├── nix/
-    │   ├── module.nix           # services.deskix NixOS module
-    │   └── vm.nix               # Headless QEMU test VM (nixvm)
-    ├── sys/
-    │   ├── lib/                 # deskix-lib (protocol, policy schema, Ed25519 helpers)
-    │   ├── node/                # deskix-node (bin: dnode)
-    │   └── server/              # deskix-server (bin: dserver, migrations/)
-    └── web/                     # Svelte 5 + SvelteKit 3 static SPA
-```
-
 ## Next up
 
 - Wire `flatpaks` and GPU/CUDA options in `src/nix/module.nix` (with reboot-aware deployments).
