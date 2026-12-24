@@ -88,6 +88,15 @@ in
     boot.loader.systemd-boot.configurationLimit = lib.mkDefault configurationLimit;
     boot.loader.grub.configurationLimit = lib.mkDefault configurationLimit;
 
+    # Avoid upstream dbus-broker-37 + systemd-260 Type=notify-reload 90s hang during
+    # switch-to-configuration reloads by using synchronous D-Bus ReloadConfig.
+    systemd.services.dbus-broker.serviceConfig =
+      lib.mkIf (config.services.dbus.implementation == "broker") {
+        Type = lib.mkDefault "notify";
+        ExecReload = lib.mkDefault "${pkgs.systemd}/bin/busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig";
+        TimeoutStartSec = lib.mkDefault "15s";
+      };
+
     # Self-preserving daemon unit: stays present across every Deskix switch.
     systemd.services.deskix-node = {
       description = "Deskix Node Service";

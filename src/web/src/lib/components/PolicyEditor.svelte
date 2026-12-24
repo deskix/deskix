@@ -232,7 +232,7 @@
 		<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
 			<Card.Title class="text-sm">Apps & Flatpaks</Card.Title>
 			<Button variant="outline" size="xs" onclick={onOpenPackageSearch}>
-				+ Add (⌘K)
+				+ Add
 			</Button>
 		</Card.Header>
 		<Card.Content class="space-y-4 pt-4">

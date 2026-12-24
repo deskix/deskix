@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { buildWsUrl, getGeneration } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { shortGen, statusColorClass } from '#lib/policy.js';
+	import { formatLabel, shortGen, statusColorClass } from '#lib/policy.js';
 	import type { GenerationView, LogChunk } from '#lib/types.js';
 
 	interface Props {
@@ -29,6 +29,19 @@
 		if (stream === 'stderr') return 'text-red-400';
 		if (stream === 'status' || stream === 'node') return 'text-amber-400';
 		return 'text-neutral-300';
+	}
+
+	function inferStream(line: string): string {
+		if (
+			line.startsWith('rolling back') ||
+			line.startsWith('Failed ') ||
+			line.startsWith('error:') ||
+			line.includes('activation failed') ||
+			line.includes('boot promotion failed')
+		) {
+			return 'stderr';
+		}
+		return 'stdout';
 	}
 
 	function scrollToBottom() {
@@ -72,7 +85,7 @@
 					lines = data.build_log
 						.split('\n')
 						.filter((l) => l.length > 0)
-						.map((l) => ({ stream: 'stdout', line: l }));
+						.map((l) => ({ stream: inferStream(l), line: l }));
 				} else {
 					lines = [];
 				}
@@ -103,7 +116,7 @@
 					if (closed) return;
 					const prevStatus = gen?.status;
 					gen = latest;
-					if (prevStatus === 'building' && latest.status !== 'building') {
+					if (prevStatus && prevStatus !== latest.status) {
 						onGenerationDone?.();
 					}
 				} catch {
@@ -148,14 +161,14 @@
 									gen.status
 								)}"
 							>
-								{gen.status}
+								{formatLabel(gen.status)}
 							</span>
 						{/if}
 					</div>
 					<div class="font-mono text-[11px] text-muted-foreground">
 						{generationId}
 						{#if gen?.store_path}
-							· {shortGen(gen.store_path)}
+							/ {shortGen(gen.store_path)}
 						{/if}
 					</div>
 				</div>

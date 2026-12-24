@@ -232,14 +232,14 @@ export function diffPolicies(
 	const sshChanges: PolicyChangeItem[] = [];
 	if (before.ssh?.enable !== after.ssh?.enable) {
 		sshChanges.push({
-			label: 'ssh.enable',
+			label: 'SSH',
 			before: fmtBool(before.ssh?.enable),
 			after: fmtBool(after.ssh?.enable)
 		});
 	}
 	if (before.ssh?.passwordAuthentication !== after.ssh?.passwordAuthentication) {
 		sshChanges.push({
-			label: 'ssh.passwordAuth',
+			label: 'SSH Password Auth',
 			before: fmtBool(before.ssh?.passwordAuthentication),
 			after: fmtBool(after.ssh?.passwordAuthentication)
 		});
@@ -248,14 +248,14 @@ export function diffPolicies(
 	const stabilityChanges: PolicyChangeItem[] = [];
 	if ((before.stability?.gcOlderThan ?? '') !== (after.stability?.gcOlderThan ?? '')) {
 		stabilityChanges.push({
-			label: 'gcOlderThan',
+			label: 'GC Retention',
 			before: before.stability?.gcOlderThan ?? 'default',
 			after: after.stability?.gcOlderThan ?? 'default'
 		});
 	}
 	if (before.stability?.configurationLimit !== after.stability?.configurationLimit) {
 		stabilityChanges.push({
-			label: 'configurationLimit',
+			label: 'Boot Limit',
 			before: before.stability?.configurationLimit?.toString() ?? 'default',
 			after: after.stability?.configurationLimit?.toString() ?? 'default'
 		});
@@ -264,14 +264,14 @@ export function diffPolicies(
 	const gpuChanges: PolicyChangeItem[] = [];
 	if ((before.gpu?.driver ?? '') !== (after.gpu?.driver ?? '')) {
 		gpuChanges.push({
-			label: 'gpu.driver',
+			label: 'GPU Driver',
 			before: before.gpu?.driver ?? 'none',
 			after: after.gpu?.driver ?? 'none'
 		});
 	}
 	if (Boolean(before.gpu?.cuda) !== Boolean(after.gpu?.cuda)) {
 		gpuChanges.push({
-			label: 'gpu.cuda',
+			label: 'CUDA',
 			before: before.gpu?.cuda ? 'on' : 'off',
 			after: after.gpu?.cuda ? 'on' : 'off'
 		});
@@ -399,4 +399,16 @@ export function statusColorClass(status: string): string {
 		default:
 			return 'border-border text-muted-foreground';
 	}
+}
+
+export function formatLabel(raw: string): string {
+	return raw.replaceAll('_', ' ');
+}
+
+export function formatAuditAction(action: string): string {
+	return action
+		.split(/[._]/)
+		.filter(Boolean)
+		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+		.join(' ');
 }

@@ -151,7 +151,7 @@
 								</Table.Cell>
 								<Table.Cell class="font-mono text-xs">{appCount}</Table.Cell>
 								<Table.Cell class="font-mono text-xs text-muted-foreground">
-									fw:{fw === undefined ? 'auto' : fw ? 'on' : 'off'} · ssh:{ssh === undefined
+									fw:{fw === undefined ? 'auto' : fw ? 'on' : 'off'} / ssh:{ssh === undefined
 										? 'auto'
 										: ssh
 											? 'on'

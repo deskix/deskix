@@ -217,6 +217,11 @@ async fn connect_and_serve(
             return Err("failed to flush startup health ack".into());
         }
     }
+    if let Some(hardware_nix) = crate::telemetry::capture_hardware_nix() {
+        let msg = NodeMessage::HardwareReport { hardware_nix };
+        let json = serde_json::to_string(&msg).unwrap();
+        let _ = send_ws(&mut ws_tx, json).await;
+    }
 
     let (out_tx, mut out_rx) = mpsc::channel::<NodeMessage>(128);
 

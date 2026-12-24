@@ -23,6 +23,8 @@ pub struct BindRequest {
     pub hostname: String,
     pub public_key: String,
     pub hardware: HardwareSummary,
+    #[serde(default)]
+    pub hardware_nix: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +204,9 @@ pub enum NodeMessage {
         reason: String,
     },
     LogChunk(LogChunk),
+    HardwareReport {
+        hardware_nix: String,
+    },
     Ping,
 }
 
@@ -310,6 +315,8 @@ pub struct EvalDiffView {
     pub gc_options: String,
     pub configuration_limit: u32,
     pub errors: Vec<String>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -95,7 +95,7 @@
 
 <div class="space-y-4">
 	<div class="flex flex-wrap items-center justify-between gap-2 border bg-[#050505] px-3 py-2 font-mono text-[11px] text-muted-foreground">
-		<span>RAM tmpfs · 0400 root · never in /nix/store</span>
+		<span>RAM tmpfs / 0400 root / never in /nix/store</span>
 		<span>write-only</span>
 	</div>
 
@@ -150,7 +150,7 @@
 								type="password"
 								bind:value={value}
 								autocomplete="new-password"
-								placeholder="••••••••"
+								placeholder="********"
 								class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
 							/>
 						{/if}

@@ -58,25 +58,11 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-<div class="min-h-screen bg-background text-foreground">
+<div class="flex min-h-screen flex-col bg-background text-foreground">
 	<header class="border-b bg-black">
 		<div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
 			<div class="flex items-center gap-6">
-				<div class="flex items-center gap-3">
-					<a href="/" class="text-lg font-bold tracking-tight">Deskix</a>
-					<span
-						class="inline-flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px] text-muted-foreground"
-					>
-						<span
-							class="h-1.5 w-1.5 rounded-full {health.status === 'ok'
-								? 'bg-emerald-500'
-								: health.status === 'checking'
-									? 'bg-amber-500'
-									: 'bg-red-500'}"
-						></span>
-						{health.status === 'ok' ? `v${health.version}` : health.status}
-					</span>
-				</div>
+				<a href="/" class="text-lg font-bold tracking-tight">Deskix</a>
 
 				<nav class="flex items-center gap-1">
 					<a
@@ -128,7 +114,17 @@
 		{/if}
 	</header>
 
-	<main class="mx-auto max-w-6xl px-6 py-6">
+	<main class="mx-auto w-full max-w-6xl flex-1 px-6 py-6">
 		{@render children()}
 	</main>
+
+	<footer class="mx-auto flex w-full max-w-6xl justify-end px-6 py-3">
+		<span
+			class="font-mono text-[10px] {health.status === 'unreachable'
+				? 'text-red-500/80'
+				: 'text-neutral-600'}"
+		>
+			{health.status === 'ok' ? `v${health.version}` : health.status}
+		</span>
+	</footer>
 </div>

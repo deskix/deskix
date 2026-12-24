@@ -1,5 +1,5 @@
 use crate::config::{NodeConfig, load_or_create_keypair, save_node_config};
-use crate::telemetry::collect_hardware_summary;
+use crate::telemetry::{capture_hardware_nix, collect_hardware_summary};
 use deskix_lib::{BindPollResponse, BindRequest, BindResponse, BindStatus};
 use std::path::Path;
 use std::time::Duration;
@@ -10,7 +10,7 @@ pub async fn run_bind(server: &str, data_dir: &Path) -> Result<(), String> {
 
     if data_dir.join("node.json").exists() {
         return Err(format!(
-            "{} already exists — this node is already bound.",
+            "{} already exists: this node is already bound.",
             data_dir.join("node.json").display()
         ));
     }
@@ -23,6 +23,7 @@ pub async fn run_bind(server: &str, data_dir: &Path) -> Result<(), String> {
         hostname: hostname.clone(),
         public_key: kp.public_key,
         hardware,
+        hardware_nix: capture_hardware_nix().unwrap_or_default(),
     };
 
     let resp = client

@@ -1,0 +1,1 @@
+ALTER TABLE bindings ADD COLUMN hardware_nix TEXT NOT NULL DEFAULT '';

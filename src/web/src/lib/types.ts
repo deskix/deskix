@@ -106,6 +106,7 @@ export interface EvalDiffView {
 	gc_options: string;
 	configuration_limit: number;
 	errors: string[];
+	warnings: string[];
 }
 
 export interface GenerationView {

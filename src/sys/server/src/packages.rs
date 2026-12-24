@@ -1,104 +1,19 @@
-use crate::builder::resolve_flake_ref;
+use crate::builder::{resolve_flake_ref, validate_channel};
 use crate::state::AppState;
 use deskix_lib::PackageSearchItem;
 use serde::Deserialize;
+use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::process::Command;
+use tracing::warn;
 
-const CURATED_NIXPKGS: &[(&str, &str)] = &[
-    ("firefox", "Web browser"),
-    ("chromium", "Open-source web browser"),
-    ("brave", "Privacy-focused web browser"),
-    ("vscode", "Visual Studio Code editor"),
-    ("neovim", "Hyperextensible Vim-based text editor"),
-    ("vim", "Modal text editor"),
-    ("git", "Distributed version control system"),
-    ("ripgrep", "Fast recursive regex search tool"),
-    ("fd", "Simple and fast alternative to find"),
-    ("jq", "Command-line JSON processor"),
-    ("htop", "Interactive process viewer"),
-    ("btop", "Resource monitor with CPU/RAM/disk/net"),
-    ("tmux", "Terminal multiplexer"),
-    ("zsh", "Z shell"),
-    ("fish", "Friendly interactive shell"),
-    ("alacritty", "GPU-accelerated terminal emulator"),
-    ("foot", "Fast Wayland terminal emulator"),
-    ("kitty", "GPU-based terminal emulator"),
-    ("wezterm", "GPU-accelerated cross-platform terminal"),
-    ("ghostty", "Fast native terminal emulator"),
-    ("docker", "Container engine"),
-    ("podman", "Daemonless container engine"),
-    ("kubectl", "Kubernetes CLI"),
-    ("k9s", "Kubernetes terminal UI"),
-    ("terraform", "Infrastructure as code tool"),
-    ("python3", "Python 3 interpreter"),
-    ("nodejs", "Node.js JavaScript runtime"),
-    ("rustc", "Rust compiler"),
-    ("cargo", "Rust package manager"),
-    ("go", "Go programming language"),
-    ("gcc", "GNU Compiler Collection"),
-    ("cmake", "Cross-platform build system generator"),
-    ("curl", "Command-line HTTP transfer tool"),
-    ("wget", "Non-interactive network downloader"),
-    ("openssh", "OpenSSH client and server"),
-    ("tailscale", "Mesh VPN built on WireGuard"),
-    ("wireguard-tools", "WireGuard VPN userspace tools"),
-    ("vlc", "Media player"),
-    ("obs-studio", "Streaming and recording software"),
-    ("blender", "3D creation suite"),
-    ("gimp", "Raster graphics editor"),
-    ("inkscape", "Vector graphics editor"),
-    ("libreoffice", "Office productivity suite"),
-    ("obsidian", "Markdown knowledge base"),
-    ("slack", "Team messaging client"),
-    ("discord", "Voice and text chat client"),
-    ("signal-desktop", "Encrypted messaging client"),
-    ("bitwarden-desktop", "Password manager client"),
-    ("keepassxc", "Local password manager"),
-    ("wireshark", "Network protocol analyzer"),
-    ("nmap", "Network discovery and security scanner"),
-    ("tree", "Directory tree listing utility"),
-    ("unzip", "ZIP archive extraction utility"),
-    ("bat", "Cat clone with syntax highlighting"),
-    ("eza", "Modern replacement for ls"),
-    ("fzf", "Command-line fuzzy finder"),
-    ("starship", "Cross-shell prompt"),
-    ("direnv", "Per-directory environment loader"),
-    ("nixfmt", "Official Nix code formatter"),
-    ("age", "Modern file encryption tool"),
-    ("sops", "Encrypted secrets editor"),
-];
-
-const CURATED_FLATPAKS: &[(&str, &str)] = &[
-    ("com.spotify.Client", "Spotify music streaming"),
-    ("com.slack.Slack", "Slack team messaging"),
-    ("us.zoom.Zoom", "Zoom video conferencing"),
-    ("org.mozilla.firefox", "Firefox web browser"),
-    ("com.discordapp.Discord", "Discord voice and text chat"),
-    ("com.obsproject.Studio", "OBS Studio streaming/recording"),
-    ("org.blender.Blender", "Blender 3D creation suite"),
-    ("com.visualstudio.code", "Visual Studio Code"),
-    ("md.obsidian.Obsidian", "Obsidian markdown notes"),
-    ("org.gimp.GIMP", "GIMP image editor"),
-    ("org.libreoffice.LibreOffice", "LibreOffice suite"),
-    ("org.videolan.VLC", "VLC media player"),
-    ("com.brave.Browser", "Brave web browser"),
-    ("com.google.Chrome", "Google Chrome browser"),
-    ("org.signal.Signal", "Signal encrypted messaging"),
-    ("org.telegram.desktop", "Telegram desktop client"),
-    ("org.inkscape.Inkscape", "Inkscape vector editor"),
-    ("org.kde.kdenlive", "Kdenlive video editor"),
-    ("com.bitwarden.desktop", "Bitwarden password manager"),
-    ("org.keepassxc.KeePassXC", "KeePassXC password manager"),
-    ("com.getpostman.Postman", "Postman API client"),
-    ("io.dbeaver.DBeaverCommunity", "DBeaver database client"),
-    ("com.valvesoftware.Steam", "Steam gaming platform"),
-    ("org.freecad.FreeCAD", "FreeCAD parametric 3D CAD"),
-    ("org.kicad.KiCad", "KiCad electronics design suite"),
-    ("org.godotengine.Godot", "Godot game engine"),
-    ("org.krita.Krita", "Krita digital painting"),
-];
+const DEFAULT_NIX_SEARCH_URL: &str = "https://search.nixos.org/backend";
+// Public read-only credentials embedded by search.nixos.org frontend.
+const NIX_SEARCH_USER: &str = "aWVSALXpZv";
+const NIX_SEARCH_PASS: &str = "X8gPHnzL52wFEekuxsfQ9cSh";
+const FLATHUB_SEARCH_URL: &str = "https://flathub.org/api/v2/search";
+const FLATHUB_POPULAR_URL: &str = "https://flathub.org/api/v2/collection/popular?page=1&per_page=20";
 
 #[derive(Deserialize)]
 struct RawNixSearchEntry {
@@ -106,6 +21,145 @@ struct RawNixSearchEntry {
     version: String,
     #[serde(default)]
     description: String,
+}
+
+#[derive(Deserialize)]
+struct RawEsResponse {
+    #[serde(default)]
+    hits: RawEsHits,
+}
+
+#[derive(Deserialize, Default)]
+struct RawEsHits {
+    #[serde(default)]
+    hits: Vec<RawEsHit>,
+}
+
+#[derive(Deserialize)]
+struct RawEsHit {
+    #[serde(rename = "_source", default)]
+    source: RawEsPackage,
+}
+
+#[derive(Deserialize, Default)]
+struct RawEsPackage {
+    #[serde(default)]
+    package_attr_name: String,
+    #[serde(default)]
+    package_pversion: String,
+    #[serde(default)]
+    package_description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawFlathubResponse {
+    #[serde(default)]
+    hits: Vec<RawFlathubHit>,
+}
+
+#[derive(Deserialize)]
+struct RawFlathubHit {
+    #[serde(default)]
+    app_id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    summary: String,
+}
+
+fn nix_search_base_url() -> String {
+    std::env::var("DESKIX_NIX_SEARCH_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| DEFAULT_NIX_SEARCH_URL.to_string())
+}
+
+pub fn pick_latest_aliases(bytes: &[u8]) -> HashMap<String, String> {
+    let Ok(val) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return HashMap::new();
+    };
+    let Some(obj) = val.as_object() else {
+        return HashMap::new();
+    };
+
+    let mut best: HashMap<String, (u64, String)> = HashMap::new();
+    for entry in obj.values() {
+        let Some(aliases) = entry.get("aliases").and_then(|a| a.as_object()) else {
+            continue;
+        };
+        for alias in aliases.keys() {
+            let Some(rest) = alias.strip_prefix("latest-") else {
+                continue;
+            };
+            let Some((ver_str, channel)) = rest.split_once('-') else {
+                continue;
+            };
+            let Ok(ver) = ver_str.parse::<u64>() else {
+                continue;
+            };
+            if !channel.starts_with("nixos-") {
+                continue;
+            }
+            match best.get(channel) {
+                Some((cur_ver, _)) if *cur_ver >= ver => {}
+                _ => {
+                    best.insert(channel.to_string(), (ver, alias.clone()));
+                }
+            }
+        }
+    }
+
+    best.into_iter().map(|(ch, (_, alias))| (ch, alias)).collect()
+}
+
+pub fn parse_nixos_es_response(bytes: &[u8]) -> Vec<PackageSearchItem> {
+    let Ok(resp) = serde_json::from_slice::<RawEsResponse>(bytes) else {
+        return Vec::new();
+    };
+    resp.hits
+        .hits
+        .into_iter()
+        .filter(|h| !h.source.package_attr_name.is_empty())
+        .map(|h| PackageSearchItem {
+            name: h.source.package_attr_name,
+            source: "nixpkgs".to_string(),
+            version: h.source.package_pversion,
+            description: h.source.package_description.unwrap_or_default(),
+        })
+        .collect()
+}
+
+pub fn parse_flathub_response(bytes: &[u8]) -> Vec<PackageSearchItem> {
+    let Ok(resp) = serde_json::from_slice::<RawFlathubResponse>(bytes) else {
+        return Vec::new();
+    };
+    resp.hits
+        .into_iter()
+        .filter(|h| !h.app_id.is_empty())
+        .map(|h| {
+            let name_trim = h.name.trim();
+            let sum_trim = h.summary.trim();
+            let description = if name_trim.is_empty() {
+                sum_trim.to_string()
+            } else if sum_trim.is_empty() {
+                name_trim.to_string()
+            } else if sum_trim
+                .to_ascii_lowercase()
+                .starts_with(&name_trim.to_ascii_lowercase())
+            {
+                sum_trim.to_string()
+            } else {
+                format!("{name_trim}: {sum_trim}")
+            };
+            PackageSearchItem {
+                name: h.app_id,
+                source: "flatpak".to_string(),
+                version: String::new(),
+                description,
+            }
+        })
+        .collect()
 }
 
 pub fn escape_nix_regex(q: &str) -> String {
@@ -161,51 +215,40 @@ fn match_rank(name: &str, query_lower: &str) -> u8 {
     }
 }
 
-fn filter_curated(query_lower: &str, kind: &str) -> Vec<PackageSearchItem> {
-    let mut items = Vec::new();
-    let include_nix = kind == "all" || kind == "nixpkgs";
-    let include_flatpak = kind == "all" || kind == "flatpak";
-
-    if include_nix {
-        for &(name, desc) in CURATED_NIXPKGS {
-            if query_lower.is_empty()
-                || name.to_ascii_lowercase().contains(query_lower)
-                || desc.to_ascii_lowercase().contains(query_lower)
-            {
-                items.push(PackageSearchItem {
-                    name: name.to_string(),
-                    source: "nixpkgs".to_string(),
-                    version: String::new(),
-                    description: desc.to_string(),
-                });
-            }
+async fn resolve_nixos_search_index(state: &AppState, channel: &str) -> Option<String> {
+    {
+        let cached = state.nix_search_aliases.read().await;
+        if !cached.is_empty() {
+            return cached
+                .get(channel)
+                .or_else(|| cached.get("nixos-unstable"))
+                .cloned();
         }
     }
 
-    if include_flatpak {
-        for &(name, desc) in CURATED_FLATPAKS {
-            if query_lower.is_empty()
-                || name.to_ascii_lowercase().contains(query_lower)
-                || desc.to_ascii_lowercase().contains(query_lower)
-            {
-                items.push(PackageSearchItem {
-                    name: name.to_string(),
-                    source: "flatpak".to_string(),
-                    version: String::new(),
-                    description: desc.to_string(),
-                });
-            }
-        }
+    let url = format!("{}/_aliases", nix_search_base_url());
+    let resp = state
+        .http_client
+        .get(&url)
+        .basic_auth(NIX_SEARCH_USER, Some(NIX_SEARCH_PASS))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok()?;
+    let discovered = pick_latest_aliases(&bytes);
+    if discovered.is_empty() {
+        return None;
     }
 
-    if !query_lower.is_empty() {
-        items.sort_by(|a, b| {
-            match_rank(&a.name, query_lower)
-                .cmp(&match_rank(&b.name, query_lower))
-                .then_with(|| a.name.cmp(&b.name))
-        });
-    }
-    items
+    let chosen = discovered
+        .get(channel)
+        .or_else(|| discovered.get("nixos-unstable"))
+        .cloned();
+    *state.nix_search_aliases.write().await = discovered;
+    chosen
 }
 
 async fn resolve_nixpkgs_ref(state: &AppState) -> String {
@@ -243,82 +286,177 @@ async fn resolve_nixpkgs_ref(state: &AppState) -> String {
         .clone()
 }
 
-pub async fn search_packages(state: &AppState, query: &str, kind: &str) -> Vec<PackageSearchItem> {
+async fn search_nixpkgs(state: &AppState, query: &str, channel: &str) -> Vec<PackageSearchItem> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+
+    if let Some(alias) = resolve_nixos_search_index(state, channel).await {
+        let url = format!("{}/{alias}/_search", nix_search_base_url());
+        let body = json!({
+            "size": 40,
+            "_source": ["package_attr_name", "package_pversion", "package_description"],
+            "query": {
+                "bool": {
+                    "must": [{ "term": { "type": "package" } }],
+                    "should": [
+                        { "term": { "package_attr_name": { "value": trimmed, "boost": 20 } } },
+                        { "prefix": { "package_attr_name": { "value": trimmed, "boost": 10 } } },
+                        {
+                            "multi_match": {
+                                "query": trimmed,
+                                "type": "bool_prefix",
+                                "fields": [
+                                    "package_attr_name^9",
+                                    "package_pname^6",
+                                    "package_programs^5",
+                                    "package_description^1.3"
+                                ]
+                            }
+                        }
+                    ],
+                    "minimum_should_match": 1
+                }
+            }
+        });
+
+        match state
+            .http_client
+            .post(&url)
+            .basic_auth(NIX_SEARCH_USER, Some(NIX_SEARCH_PASS))
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(bytes) = resp.bytes().await {
+                    return parse_nixos_es_response(&bytes);
+                }
+            }
+            Ok(resp) => {
+                warn!(status = %resp.status(), %channel, "search.nixos.org returned error");
+            }
+            Err(e) => {
+                warn!(?e, %channel, "search.nixos.org request failed; falling back to local nix search");
+            }
+        }
+    }
+
+    // Offline fallback using local pinned nixpkgs flake.
+    if trimmed.len() < 2 {
+        return Vec::new();
+    }
+    let nixpkgs_ref = resolve_nixpkgs_ref(state).await;
+    let escaped = escape_nix_regex(trimmed);
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        Command::new("nix")
+            .args(["search", "--json", &nixpkgs_ref, &escaped])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
+
+    match res {
+        Ok(Ok(out)) if out.status.success() => parse_nix_search_json(&out.stdout),
+        _ => Vec::new(),
+    }
+}
+
+async fn search_flathub(state: &AppState, query: &str) -> Vec<PackageSearchItem> {
+    let trimmed = query.trim();
+    let res = if trimmed.is_empty() {
+        state.http_client.get(FLATHUB_POPULAR_URL).send().await
+    } else {
+        state
+            .http_client
+            .post(FLATHUB_SEARCH_URL)
+            .json(&json!({
+                "query": trimmed,
+                "hits_per_page": 25
+            }))
+            .send()
+            .await
+    };
+
+    match res {
+        Ok(resp) if resp.status().is_success() => resp
+            .bytes()
+            .await
+            .ok()
+            .map(|b| parse_flathub_response(&b))
+            .unwrap_or_default(),
+        Ok(resp) => {
+            warn!(status = %resp.status(), "flathub search api returned error");
+            Vec::new()
+        }
+        Err(e) => {
+            warn!(?e, "flathub search api request failed");
+            Vec::new()
+        }
+    }
+}
+
+pub async fn search_packages(
+    state: &AppState,
+    query: &str,
+    kind: &str,
+    channel: Option<&str>,
+) -> Vec<PackageSearchItem> {
     let normalized_kind = match kind.trim().to_ascii_lowercase().as_str() {
         "nixpkgs" => "nixpkgs",
         "flatpak" => "flatpak",
         _ => "all",
     };
+    let normalized_channel = channel
+        .and_then(|c| validate_channel(c).ok())
+        .unwrap_or_else(|| "nixos-26.05".to_string());
     let trimmed = query.trim();
     let query_lower = trimmed.to_ascii_lowercase();
+    let cache_key = format!("{normalized_kind}:{normalized_channel}:{query_lower}");
 
-    let curated = filter_curated(&query_lower, normalized_kind);
-    if trimmed.is_empty() {
-        return curated.into_iter().take(40).collect();
+    if let Some(cached) = state.pkg_search_cache.read().await.get(&cache_key).cloned() {
+        return cached;
     }
 
-    let should_query_nix = (normalized_kind == "all" || normalized_kind == "nixpkgs")
-        && trimmed.len() >= 2;
-
-    if !should_query_nix {
-        return curated;
-    }
-
-    let live_items = if let Some(cached) = state.pkg_search_cache.read().await.get(&query_lower).cloned() {
-        cached
-    } else {
-        let nixpkgs_ref = resolve_nixpkgs_ref(state).await;
-        let escaped = escape_nix_regex(trimmed);
-        let res = tokio::time::timeout(
-            Duration::from_secs(10),
-            Command::new("nix")
-                .args(["search", "--json", &nixpkgs_ref, &escaped])
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await;
-
-        let parsed = match res {
-            Ok(Ok(out)) if out.status.success() => {
-                let mut items = parse_nix_search_json(&out.stdout);
-                items.sort_by(|a, b| {
-                    match_rank(&a.name, &query_lower)
-                        .cmp(&match_rank(&b.name, &query_lower))
-                        .then_with(|| a.name.cmp(&b.name))
-                });
-                items.truncate(50);
-                items
-            }
-            _ => Vec::new(),
-        };
-
-        if !parsed.is_empty() {
-            let mut cache = state.pkg_search_cache.write().await;
-            if cache.len() >= 64 {
-                cache.clear();
-            }
-            cache.insert(query_lower.clone(), parsed.clone());
-        }
-        parsed
+    let (nix_items, flatpak_items) = match normalized_kind {
+        "nixpkgs" => (
+            search_nixpkgs(state, trimmed, &normalized_channel).await,
+            Vec::new(),
+        ),
+        "flatpak" => (Vec::new(), search_flathub(state, trimmed).await),
+        _ => tokio::join!(
+            search_nixpkgs(state, trimmed, &normalized_channel),
+            search_flathub(state, trimmed)
+        ),
     };
-
-    if live_items.is_empty() {
-        return curated;
-    }
 
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut merged = Vec::new();
-    for item in curated.into_iter().chain(live_items) {
+    for item in nix_items.into_iter().chain(flatpak_items) {
         if seen.insert((item.source.clone(), item.name.clone())) {
             merged.push(item);
         }
     }
-    merged.sort_by(|a, b| {
-        match_rank(&a.name, &query_lower)
-            .cmp(&match_rank(&b.name, &query_lower))
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    merged.truncate(60);
+
+    if !query_lower.is_empty() {
+        merged.sort_by(|a, b| {
+            match_rank(&a.name, &query_lower)
+                .cmp(&match_rank(&b.name, &query_lower))
+                .then_with(|| a.name.len().cmp(&b.name.len()))
+        });
+    }
+    merged.truncate(50);
+
+    if !merged.is_empty() {
+        let mut cache = state.pkg_search_cache.write().await;
+        if cache.len() >= 128 {
+            cache.clear();
+        }
+        cache.insert(cache_key, merged.clone());
+    }
+
     merged
 }
 
@@ -358,19 +496,71 @@ mod tests {
     }
 
     #[test]
-    fn filters_curated_catalog_by_kind_and_query() {
-        let nix_only = filter_curated("ripgrep", "nixpkgs");
-        assert!(!nix_only.is_empty());
-        assert!(nix_only.iter().all(|i| i.source == "nixpkgs"));
-        assert_eq!(nix_only[0].name, "ripgrep");
+    fn picks_highest_nixos_search_alias_per_channel() {
+        let raw = r#"{
+            "idx-old": { "aliases": { "latest-50-nixos-26.05": {}, "latest-48-nixos-unstable": {} } },
+            "idx-new": { "aliases": { "latest-53-nixos-26.05": {}, "latest-53-nixos-unstable": {}, "latest-53-images": {} } },
+            "idx-mid": { "aliases": { "latest-51-nixos-26.05": {} } }
+        }"#;
+        let picked = pick_latest_aliases(raw.as_bytes());
+        assert_eq!(picked.get("nixos-26.05").map(String::as_str), Some("latest-53-nixos-26.05"));
+        assert_eq!(picked.get("nixos-unstable").map(String::as_str), Some("latest-53-nixos-unstable"));
+        assert!(!picked.contains_key("images"));
+    }
 
-        let fp_only = filter_curated("spotify", "flatpak");
-        assert_eq!(fp_only.len(), 1);
-        assert_eq!(fp_only[0].source, "flatpak");
-        assert_eq!(fp_only[0].name, "com.spotify.Client");
+    #[test]
+    fn parses_nixos_es_search_json() {
+        let raw = r#"{
+            "hits": {
+                "hits": [
+                    {
+                        "_source": {
+                            "package_attr_name": "neovim",
+                            "package_pversion": "0.11.1",
+                            "package_description": "Vim-fork focused on extensibility and usability"
+                        }
+                    },
+                    {
+                        "_source": {
+                            "package_attr_name": "neovim-unwrapped",
+                            "package_pversion": "0.11.1",
+                            "package_description": null
+                        }
+                    }
+                ]
+            }
+        }"#;
+        let items = parse_nixos_es_response(raw.as_bytes());
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "neovim");
+        assert_eq!(items[0].source, "nixpkgs");
+        assert_eq!(items[0].version, "0.11.1");
+        assert_eq!(items[1].name, "neovim-unwrapped");
+        assert_eq!(items[1].description, "");
+    }
 
-        let all = filter_curated("firefox", "all");
-        assert!(all.iter().any(|i| i.source == "nixpkgs"));
-        assert!(all.iter().any(|i| i.source == "flatpak"));
+    #[test]
+    fn parses_flathub_v2_search_and_popular_json() {
+        let raw = r#"{
+            "hits": [
+                {
+                    "app_id": "com.spotify.Client",
+                    "name": "Spotify",
+                    "summary": "Online music streaming service"
+                },
+                {
+                    "app_id": "org.mozilla.firefox",
+                    "name": "Firefox",
+                    "summary": "Firefox web browser"
+                }
+            ]
+        }"#;
+        let items = parse_flathub_response(raw.as_bytes());
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "com.spotify.Client");
+        assert_eq!(items[0].source, "flatpak");
+        assert_eq!(items[0].description, "Spotify: Online music streaming service");
+        assert_eq!(items[1].name, "org.mozilla.firefox");
+        assert_eq!(items[1].description, "Firefox web browser");
     }
 }

@@ -214,8 +214,10 @@ export function listAuditLogs(): Promise<AuditLogView[]> {
 
 export function searchPackages(
 	query: string,
-	kind: 'all' | 'nixpkgs' | 'flatpak' = 'all'
+	kind: 'all' | 'nixpkgs' | 'flatpak' = 'all',
+	channel?: string
 ): Promise<PackageSearchItem[]> {
 	const params = new URLSearchParams({ q: query, kind });
+	if (channel) params.set('channel', channel);
 	return request<PackageSearchItem[]>(`/api/packages/search?${params.toString()}`);
 }

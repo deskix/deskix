@@ -1,3 +1,4 @@
+use crate::builder::is_placeholder_or_empty_hardware;
 use crate::state::{AppState, unix_now};
 use axum::{
     extract::{
@@ -145,16 +146,21 @@ pub async fn push_secrets_to_node(state: &AppState, node_id: &str, send_if_empty
 }
 
 pub async fn push_desired_generation_if_needed(state: &AppState, node_id: &str) {
-    let Some(node_row) =
-        sqlx::query("SELECT current_store_path, desired_store_path FROM nodes WHERE id = ?")
-            .bind(node_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()
-            .flatten()
-    else {
+    let Some(node_row) = sqlx::query(
+        "SELECT current_store_path, desired_store_path, hardware_nix FROM nodes WHERE id = ?",
+    )
+    .bind(node_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()
+    .flatten() else {
         return;
     };
+
+    let hardware_nix: String = node_row.get("hardware_nix");
+    if is_placeholder_or_empty_hardware(&hardware_nix) {
+        return;
+    }
 
     let current: String = node_row.get("current_store_path");
     let desired: String = node_row.get("desired_store_path");
@@ -215,11 +221,38 @@ pub async fn push_secrets_for_scope(state: &AppState, scope_type: &str, scope_id
     }
 }
 
+const NODE_IDLE_TIMEOUT: Duration = Duration::from_secs(12);
+const WS_SEND_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn remove_if_same_session(
+    state: &AppState,
+    node_id: &str,
+    weak_tx: &mpsc::WeakSender<ServerMessage>,
+) -> bool {
+    let mut live = state.live_nodes.write().await;
+    if let Some(our_tx) = weak_tx.upgrade()
+        && live.get(node_id).is_some_and(|cur| cur.same_channel(&our_tx))
+    {
+        live.remove(node_id);
+        true
+    } else {
+        false
+    }
+}
+
 pub async fn node_ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
     ws.on_upgrade(move |socket| handle_node_socket(socket, state))
 }
 
 async fn handle_node_socket(socket: WebSocket, state: AppState) {
+    handle_node_socket_with_timeout(socket, state, NODE_IDLE_TIMEOUT).await;
+}
+
+async fn handle_node_socket_with_timeout(
+    socket: WebSocket,
+    state: AppState,
+    idle_timeout: Duration,
+) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
     let Ok(nonce) = generate_nonce_hex() else {
@@ -300,6 +333,7 @@ async fn handle_node_socket(socket: WebSocket, state: AppState) {
     }
 
     let (tx, mut rx) = mpsc::channel::<ServerMessage>(32);
+    let weak_tx = tx.downgrade();
     state.live_nodes.write().await.insert(node_id.clone(), tx);
 
     let _ = sqlx::query("UPDATE nodes SET status = 'online', last_seen = ? WHERE id = ?")
@@ -313,8 +347,19 @@ async fn handle_node_socket(socket: WebSocket, state: AppState) {
 
     info!(%node_id, "node connected over WebSocket");
 
+    let mut last_rx = tokio::time::Instant::now();
+    let check_step = (idle_timeout / 4).clamp(Duration::from_millis(50), Duration::from_secs(2));
+    let mut liveness_ticker = tokio::time::interval(check_step);
+    liveness_ticker.tick().await; // skip immediate first tick
+
     loop {
         tokio::select! {
+            _ = liveness_ticker.tick() => {
+                if last_rx.elapsed() >= idle_timeout {
+                    warn!(%node_id, "node websocket idle timeout; marking offline");
+                    break;
+                }
+            }
             outgoing = rx.recv() => {
                 match outgoing {
                     Some(msg) => {
@@ -322,12 +367,13 @@ async fn handle_node_socket(socket: WebSocket, state: AppState) {
                             break;
                         }
                     }
-                    None => break, // Channel closed (e.g. node deleted/revoked)
+                    None => break, // Channel closed (e.g. node deleted/revoked or replaced by reconnect)
                 }
             }
             incoming = ws_rx.next() => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
+                        last_rx = tokio::time::Instant::now();
                         match serde_json::from_str::<NodeMessage>(text.as_str()) {
                             Ok(NodeMessage::Heartbeat(telemetry)) => {
                                 let tel_json = serde_json::to_string(&telemetry).unwrap_or_else(|_| "{}".into());
@@ -395,7 +441,37 @@ async fn handle_node_socket(socket: WebSocket, state: AppState) {
                                     .await;
                             }
                             Ok(NodeMessage::LogChunk(chunk)) => {
+                                append_generation_log(&state.db, &chunk.job_id, &chunk.line).await;
                                 let _ = state.log_tx.send(chunk);
+                            }
+                            Ok(NodeMessage::HardwareReport { hardware_nix }) => {
+                                if hardware_nix.len() <= 131_072
+                                    && !is_placeholder_or_empty_hardware(&hardware_nix)
+                                    && let Ok(Some(row)) =
+                                        sqlx::query("SELECT hardware_nix FROM nodes WHERE id = ?")
+                                            .bind(&node_id)
+                                            .fetch_optional(&state.db)
+                                            .await
+                                {
+                                    let current: String = row.get("hardware_nix");
+                                    if is_placeholder_or_empty_hardware(&current) {
+                                        let _ = sqlx::query(
+                                            "UPDATE nodes SET hardware_nix = ? WHERE id = ?",
+                                        )
+                                        .bind(&hardware_nix)
+                                        .bind(&node_id)
+                                        .execute(&state.db)
+                                        .await;
+                                        state
+                                            .record_audit(
+                                                &node_id,
+                                                "node.hardware_captured",
+                                                &node_id,
+                                                "auto-captured",
+                                            )
+                                            .await;
+                                    }
+                                }
                             }
                             Ok(NodeMessage::Ping) => {
                                 if send_msg(&mut ws_tx, &ServerMessage::Pong).await.is_err() {
@@ -406,21 +482,49 @@ async fn handle_node_socket(socket: WebSocket, state: AppState) {
                             Err(e) => warn!(%node_id, ?e, "invalid node websocket message"),
                         }
                     }
+                    Some(Ok(Message::Ping(_)))
+                    | Some(Ok(Message::Pong(_)))
+                    | Some(Ok(Message::Binary(_))) => {
+                        last_rx = tokio::time::Instant::now();
+                    }
                     Some(Ok(Message::Close(_))) | None => break,
-                    Some(Ok(_)) => {}
                     Some(Err(_)) => break,
                 }
             }
         }
     }
 
-    state.live_nodes.write().await.remove(&node_id);
-    let _ = sqlx::query("UPDATE nodes SET status = 'offline' WHERE id = ?")
-        .bind(&node_id)
-        .execute(&state.db)
-        .await;
+    if remove_if_same_session(&state, &node_id, &weak_tx).await {
+        let _ = sqlx::query("UPDATE nodes SET status = 'offline' WHERE id = ?")
+            .bind(&node_id)
+            .execute(&state.db)
+            .await;
+        info!(%node_id, "node disconnected");
+    } else {
+        info!(%node_id, "stale node websocket closed; keeping newer/deleted state");
+    }
+}
 
-    info!(%node_id, "node disconnected");
+const MAX_PERSISTED_LOG_BYTES: i64 = 512 * 1024;
+
+pub async fn append_generation_log(db: &sqlx::SqlitePool, job_id: &str, line: &str) {
+    if job_id.is_empty() {
+        return;
+    }
+    let chunk = format!("{line}\n");
+    let _ = sqlx::query(
+        "UPDATE generations
+         SET build_log = CASE
+             WHEN length(build_log) < ? THEN build_log || ?
+             ELSE build_log
+         END
+         WHERE id = ?",
+    )
+    .bind(MAX_PERSISTED_LOG_BYTES)
+    .bind(&chunk)
+    .bind(job_id)
+    .execute(db)
+    .await;
 }
 
 async fn send_msg<S>(sink: &mut S, msg: &ServerMessage) -> Result<(), ()>
@@ -428,5 +532,230 @@ where
     S: SinkExt<Message> + Unpin,
 {
     let json = serde_json::to_string(msg).map_err(|_| ())?;
-    sink.send(Message::Text(json.into())).await.map_err(|_| ())
+    match tokio::time::timeout(WS_SEND_TIMEOUT, sink.send(Message::Text(json.into()))).await {
+        Ok(Ok(())) => Ok(()),
+        _ => Err(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn appends_node_logs_and_caps_size() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query(
+            "INSERT INTO generations (id, target_type, target_id, policy_snapshot, build_log, created_at)
+             VALUES ('g1', 'node', 'n1', '{}', 'nix build line\n', 1)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        append_generation_log(&db, "g1", "activating (test): /nix/store/abc").await;
+        append_generation_log(&db, "g1", "rolling back to /nix/store/old").await;
+
+        let row = sqlx::query("SELECT build_log FROM generations WHERE id = 'g1'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let log: String = row.get("build_log");
+        assert!(log.contains("nix build line\n"));
+        assert!(log.contains("activating (test): /nix/store/abc\n"));
+        assert!(log.contains("rolling back to /nix/store/old\n"));
+
+        // Verify cap stops appending once >= MAX_PERSISTED_LOG_BYTES.
+        let big = "x".repeat(MAX_PERSISTED_LOG_BYTES as usize + 16);
+        sqlx::query("UPDATE generations SET build_log = ? WHERE id = 'g1'")
+            .bind(&big)
+            .execute(&db)
+            .await
+            .unwrap();
+        append_generation_log(&db, "g1", "should-be-dropped").await;
+        let row2 = sqlx::query("SELECT build_log FROM generations WHERE id = 'g1'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        let log2: String = row2.get("build_log");
+        assert!(!log2.contains("should-be-dropped"));
+    }
+
+    #[tokio::test]
+    async fn cleanup_guard_does_not_evict_reconnected_session() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let data_dir =
+            std::env::temp_dir().join(format!("deskix-ws-guard-{}", uuid::Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        let state = AppState::new(db, keys, data_dir.clone(), ".".into(), None);
+
+        // Active session is removed cleanly.
+        let (tx1, _rx1) = mpsc::channel::<ServerMessage>(4);
+        let weak1 = tx1.downgrade();
+        state.live_nodes.write().await.insert("n1".into(), tx1);
+        assert!(remove_if_same_session(&state, "n1", &weak1).await);
+        assert!(!state.live_nodes.read().await.contains_key("n1"));
+
+        // Replaced session must NOT evict the newer session.
+        let (tx2, _rx2) = mpsc::channel::<ServerMessage>(4);
+        let weak2 = tx2.downgrade();
+        state.live_nodes.write().await.insert("n1".into(), tx2);
+        let (tx3, _rx3) = mpsc::channel::<ServerMessage>(4);
+        let weak3 = tx3.downgrade();
+        state.live_nodes.write().await.insert("n1".into(), tx3);
+        assert!(!remove_if_same_session(&state, "n1", &weak2).await);
+        assert!(state.live_nodes.read().await.contains_key("n1"));
+
+        // Deleted node returns false cleanly.
+        state.live_nodes.write().await.remove("n1");
+        assert!(!remove_if_same_session(&state, "n1", &weak3).await);
+
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    fn build_masked_text_frame(payload: &[u8]) -> Vec<u8> {
+        let mask = [0x12u8, 0x34, 0x56, 0x78];
+        let mut frame = Vec::with_capacity(payload.len() + 14);
+        frame.push(0x81); // FIN + text frame
+        if payload.len() < 126 {
+            frame.push(0x80 | payload.len() as u8);
+        } else {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        }
+        frame.extend_from_slice(&mask);
+        for (i, b) in payload.iter().enumerate() {
+            frame.push(b ^ mask[i % 4]);
+        }
+        frame
+    }
+
+    async fn read_server_text_frame(stream: &mut tokio::net::TcpStream) -> String {
+        use tokio::io::AsyncReadExt;
+        let mut header = [0u8; 2];
+        stream.read_exact(&mut header).await.unwrap();
+        let mut len = (header[1] & 0x7f) as usize;
+        if len == 126 {
+            let mut ext = [0u8; 2];
+            stream.read_exact(&mut ext).await.unwrap();
+            len = u16::from_be_bytes(ext) as usize;
+        }
+        let mut buf = vec![0u8; len];
+        stream.read_exact(&mut buf).await.unwrap();
+        String::from_utf8(buf).unwrap()
+    }
+
+    #[tokio::test]
+    async fn idle_websocket_marks_node_offline() {
+        use deskix_lib::crypto::{generate_keypair, sign_hex};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let kp = generate_keypair().unwrap();
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, status, created_at)
+             VALUES ('n-idle', 'idle-host', 'default', ?, 'offline', 1)",
+        )
+        .bind(&kp.public_key)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let data_dir =
+            std::env::temp_dir().join(format!("deskix-ws-idle-{}", uuid::Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        let state = AppState::new(db, keys, data_dir.clone(), ".".into(), None);
+
+        let app = axum::Router::new()
+            .route(
+                "/ws/node",
+                axum::routing::get(|ws: WebSocketUpgrade, State(s): State<AppState>| async move {
+                    ws.on_upgrade(move |sock| {
+                        handle_node_socket_with_timeout(sock, s, Duration::from_millis(300))
+                    })
+                }),
+            )
+            .with_state(state.clone());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "GET /ws/node HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).await.unwrap();
+
+        // Read HTTP 101 response headers
+        let mut hdr_buf = Vec::new();
+        let mut tmp = [0u8; 1];
+        while !hdr_buf.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut tmp).await.unwrap();
+            hdr_buf.push(tmp[0]);
+        }
+
+        // Complete Ed25519 AuthChallenge -> AuthResponse -> AuthOk
+        let challenge_raw = read_server_text_frame(&mut stream).await;
+        let ServerMessage::AuthChallenge { nonce } =
+            serde_json::from_str(&challenge_raw).unwrap()
+        else {
+            panic!("expected AuthChallenge, got {challenge_raw}");
+        };
+        let sig = sign_hex(&kp.secret_key, nonce.as_bytes()).unwrap();
+        let resp_json = serde_json::to_string(&NodeMessage::AuthResponse {
+            node_id: "n-idle".into(),
+            signature: sig,
+        })
+        .unwrap();
+        stream
+            .write_all(&build_masked_text_frame(resp_json.as_bytes()))
+            .await
+            .unwrap();
+        let ok_raw = read_server_text_frame(&mut stream).await;
+        assert!(ok_raw.contains("auth_ok"), "unexpected reply: {ok_raw}");
+
+        // Verify node is online right after auth
+        assert!(state.live_nodes.read().await.contains_key("n-idle"));
+        let row_on = sqlx::query("SELECT status FROM nodes WHERE id = 'n-idle'")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(row_on.get::<String, _>("status"), "online");
+
+        // Stay completely silent (simulating blackhole DROP firewall rule) and wait for timeout.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while tokio::time::Instant::now() < deadline {
+            if !state.live_nodes.read().await.contains_key("n-idle") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(
+            !state.live_nodes.read().await.contains_key("n-idle"),
+            "idle node should have been removed from live_nodes"
+        );
+        let row_off = sqlx::query("SELECT status FROM nodes WHERE id = 'n-idle'")
+            .fetch_one(&state.db)
+            .await
+            .unwrap();
+        assert_eq!(row_off.get::<String, _>("status"), "offline");
+
+        srv.abort();
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
 }

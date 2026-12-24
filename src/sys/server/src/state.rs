@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{OnceCell, RwLock, broadcast, mpsc};
 use uuid::Uuid;
@@ -20,6 +20,8 @@ pub struct AppState {
     pub repo_dir: PathBuf,
     pub log_tx: broadcast::Sender<LogChunk>,
     pub admin_cache_token: Option<String>,
+    pub http_client: reqwest::Client,
+    pub nix_search_aliases: Arc<RwLock<HashMap<String, String>>>,
     pub pkg_search_cache: Arc<RwLock<HashMap<String, Vec<PackageSearchItem>>>>,
     pub nixpkgs_ref: Arc<OnceCell<String>>,
 }
@@ -33,6 +35,11 @@ impl AppState {
         admin_cache_token: Option<String>,
     ) -> Self {
         let (log_tx, _) = broadcast::channel(256);
+        let http_client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(6))
+            .user_agent("deskix/0.1")
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
             db,
             live_nodes: Arc::new(RwLock::new(HashMap::new())),
@@ -42,6 +49,8 @@ impl AppState {
             repo_dir,
             log_tx,
             admin_cache_token,
+            http_client,
+            nix_search_aliases: Arc::new(RwLock::new(HashMap::new())),
             pkg_search_cache: Arc::new(RwLock::new(HashMap::new())),
             nixpkgs_ref: Arc::new(OnceCell::new()),
         }

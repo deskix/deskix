@@ -3,7 +3,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { formatRelative, formatTime, shortGen, statusColorClass } from '#lib/policy.js';
+	import { formatLabel, formatRelative, formatTime, shortGen, statusColorClass } from '#lib/policy.js';
 	import type { GenerationView, NodeView } from '#lib/types.js';
 
 	interface Props {
@@ -177,7 +177,7 @@
 												gen.status
 											)}"
 										>
-											{gen.status}
+											{formatLabel(gen.status)}
 										</span>
 										{#if isActive}
 											<span class="border border-emerald-500/40 px-1.5 py-0.5 font-mono text-[10px] text-emerald-500">
@@ -310,14 +310,14 @@
 									<Table.Cell colspan={5} class="space-y-3 p-3">
 										<div>
 											<div class="mb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-												policy_snapshot
+												Settings Snapshot
 											</div>
 											<pre class="max-h-52 overflow-auto border bg-[#050505] p-2.5 font-mono text-[11px] text-neutral-300">{gen.policy_snapshot}</pre>
 										</div>
 										{#if gen.custom_nix_snapshot}
 											<div>
 												<div class="mb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-													custom_nix_snapshot
+													Nix Snapshot
 												</div>
 												<pre class="max-h-52 overflow-auto border bg-[#050505] p-2.5 font-mono text-[11px] text-neutral-300">{gen.custom_nix_snapshot}</pre>
 											</div>

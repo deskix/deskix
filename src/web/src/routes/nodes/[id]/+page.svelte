@@ -102,14 +102,29 @@
 		if (!nodeId || !node) return;
 		try {
 			const latest = await getNode(nodeId);
+			const pathChanged =
+				latest.current_store_path !== node.current_store_path ||
+				latest.desired_store_path !== node.desired_store_path;
+			const hasInFlightGen = generations.some(
+				(g) => g.status === 'building' || g.status === 'ready'
+			);
+			const latestHw = latest.hardware_nix ?? '';
+			if (savedHardwareNix === draftHardwareNix && latestHw !== savedHardwareNix) {
+				savedHardwareNix = latestHw;
+				draftHardwareNix = latestHw;
+			}
 			node = {
 				...node,
 				status: latest.status,
 				last_seen: latest.last_seen,
 				telemetry: latest.telemetry,
 				current_store_path: latest.current_store_path,
-				desired_store_path: latest.desired_store_path
+				desired_store_path: latest.desired_store_path,
+				hardware_nix: latestHw
 			};
+			if (pathChanged || hasInFlightGen || activeTab === 'generations') {
+				await refreshGenerations();
+			}
 		} catch {
 			// ignore transient poll failures
 		}
@@ -261,6 +276,13 @@
 									: 'bg-neutral-600'}"
 							></span>
 							{node.hostname}
+							<span
+								class="font-mono text-[10px] {node.status === 'online'
+									? 'text-emerald-500'
+									: 'text-neutral-500'}"
+							>
+								{node.status}
+							</span>
 						</span>
 						{#if isDirty}
 							<span class="border border-amber-500/40 px-1.5 py-0 font-mono text-[10px] text-amber-400">
@@ -272,7 +294,7 @@
 						<a href="/groups/{node.group_id}" class="hover:text-foreground hover:underline">
 							{node.group_id}
 						</a>
-						• {node.hardware.os_version} • {formatUptime(node.telemetry.uptime_secs)}
+						/ {node.hardware.os_version} / {formatUptime(node.telemetry.uptime_secs)}
 					</div>
 				</div>
 
@@ -346,8 +368,8 @@
 
 		<div class="flex items-center gap-1 border-b">
 			{#each [
-				{ id: 'policy', label: 'Policy' },
-				{ id: 'nix', label: 'Raw .nix' },
+				{ id: 'policy', label: 'Settings' },
+				{ id: 'nix', label: 'Nix' },
 				{ id: 'secrets', label: 'Secrets' },
 				{ id: 'generations', label: 'Generations' },
 				{ id: 'hardware', label: 'Hardware' }
@@ -440,6 +462,7 @@
 			selectedFlatpaks={draftPolicy.flatpaks ?? []}
 			inheritedApps={group?.policy.apps ?? []}
 			inheritedFlatpaks={group?.policy.flatpaks ?? []}
+			channel={group?.channel}
 			onAddApp={addApp}
 			onRemoveApp={removeApp}
 			onAddFlatpak={addFlatpak}

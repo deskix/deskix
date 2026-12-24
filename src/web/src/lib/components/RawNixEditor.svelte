@@ -86,9 +86,9 @@
 				<Button
 					variant="ghost"
 					size="xs"
-					onclick={() => onHardwareNixChange(PLACEHOLDER_HARDWARE)}
+					onclick={() => onHardwareNixChange('')}
 				>
-					Reset placeholder
+					Clear
 				</Button>
 			</Card.Header>
 			<Card.Content class="p-0">

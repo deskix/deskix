@@ -71,6 +71,13 @@
 		Boolean(evalError) || (evalResult !== null && evalResult.errors.length > 0)
 	);
 
+	const deployBlockedByHardware = $derived(
+		evalResult !== null &&
+			evalResult.warnings.some(
+				(w) => w.toLowerCase().includes('deploy blocked') || w.toLowerCase().includes('heterogeneous')
+			)
+	);
+
 	const canaryDisabled = $derived(
 		targetType === 'group' && rolloutMode === 'canary' && canarySelected.length === 0
 	);
@@ -85,7 +92,9 @@
 				target_id: targetId,
 				policy: draftPolicy,
 				custom_nix: draftCustomNix,
-				...(draftHardwareNix !== undefined ? { hardware_nix: draftHardwareNix } : {}),
+				...(draftHardwareNix !== undefined && draftHardwareNix !== savedHardwareNix
+					? { hardware_nix: draftHardwareNix }
+					: {}),
 				...(draftChannel !== undefined ? { channel: draftChannel } : {})
 			});
 		} catch (e) {
@@ -176,12 +185,12 @@
 				<section class="space-y-2 border bg-black p-3">
 					<div class="flex items-center justify-between">
 						<span class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-							Blast Radius
+							Affected Nodes
 						</span>
 						<span class="font-mono text-xs">
-							{affectedNodes.length} {affectedNodes.length === 1 ? 'node' : 'nodes'}
-							• <span class="text-emerald-500">{onlineCount} online</span>
-							• <span class="text-muted-foreground">{offlineCount} offline</span>
+							{affectedNodes.length} {affectedNodes.length === 1 ? 'node' : 'nodes'},
+							<span class="text-emerald-500">{onlineCount} online</span>,
+							<span class="text-muted-foreground">{offlineCount} offline</span>
 						</span>
 					</div>
 					{#if affectedNodes.length > 0}
@@ -194,6 +203,13 @@
 											: 'bg-neutral-600'}"
 									></span>
 									{n.hostname}
+									<span
+										class="text-[10px] {n.status === 'online'
+											? 'text-emerald-500'
+											: 'text-neutral-500'}"
+									>
+										{n.status}
+									</span>
 								</span>
 							{/each}
 						</div>
@@ -202,10 +218,10 @@
 
 				<section class="space-y-2 border bg-black p-3">
 					<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
-						Policy Diff
+						Changes
 					</span>
 					{#if !diff.hasChanges}
-						<div class="font-mono text-xs text-muted-foreground">No unsaved policy changes.</div>
+						<div class="font-mono text-xs text-muted-foreground">No unsaved changes.</div>
 					{:else}
 						<div class="space-y-1 font-mono text-xs">
 							{#if diff.channelChange}
@@ -311,6 +327,13 @@
 							{/each}
 						</div>
 					{:else if evalResult}
+						{#if evalResult.warnings && evalResult.warnings.length > 0}
+							<div class="space-y-1 border border-amber-500/40 bg-[#050505] px-2.5 py-2">
+								{#each evalResult.warnings as w, idx (idx)}
+									<div class="font-mono text-[11px] text-amber-400">{w}</div>
+								{/each}
+							</div>
+						{/if}
 						<div class="grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-xs">
 							<span class="text-muted-foreground">hostname</span>
 							<span>{evalResult.hostname}</span>
@@ -414,7 +437,7 @@
 				</Button>
 				<Button
 					size="sm"
-					disabled={evaluating || hasEvalErrors || executing || canaryDisabled}
+					disabled={evaluating || hasEvalErrors || executing || canaryDisabled || deployBlockedByHardware}
 					onclick={() => submit(true)}
 				>
 					{#if executing}

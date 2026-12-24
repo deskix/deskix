@@ -135,7 +135,7 @@
 								</span>
 							</div>
 							<p class="font-mono text-xs text-muted-foreground">
-								{b.hardware.os_version} • {b.hardware.arch} • {b.hardware.cpu_cores}c • {Math.round(b.hardware.total_ram_mb / 1024)}G
+								{b.hardware.os_version} / {b.hardware.arch} / {b.hardware.cpu_cores}c / {Math.round(b.hardware.total_ram_mb / 1024)}G
 							</p>
 						</div>
 
@@ -209,17 +209,26 @@
 												: 'bg-neutral-600'}"
 										></span>
 										<div>
-											<a
-												href="/nodes/{node.id}"
-												class="font-medium hover:underline"
-											>
-												{node.hostname}
-											</a>
+											<div class="flex items-center gap-2">
+												<a
+													href="/nodes/{node.id}"
+													class="font-medium hover:underline"
+												>
+													{node.hostname}
+												</a>
+												<span
+													class="font-mono text-[10px] {node.status === 'online'
+														? 'text-emerald-500'
+														: 'text-neutral-500'}"
+												>
+													{node.status}
+												</span>
+											</div>
 											<div class="font-mono text-xs text-muted-foreground">
 												<a href="/groups/{node.group_id}" class="hover:text-foreground hover:underline">
 													{node.group_id}
 												</a>
-												• {formatUptime(node.telemetry.uptime_secs)}
+												/ {formatUptime(node.telemetry.uptime_secs)}
 											</div>
 										</div>
 									</div>
@@ -227,7 +236,7 @@
 
 								<Table.Cell class="text-xs text-muted-foreground">
 									<div class="text-foreground">{node.hardware.os_version}</div>
-									<div class="font-mono">{node.hardware.cpu_cores}c • {node.hardware.arch}</div>
+									<div class="font-mono">{node.hardware.cpu_cores}c / {node.hardware.arch}</div>
 								</Table.Cell>
 
 								<Table.Cell class="w-28">

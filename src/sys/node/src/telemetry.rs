@@ -1,6 +1,62 @@
 use deskix_lib::{HardwareSummary, NodeTelemetry};
+use std::fs;
 use std::path::Path;
 use sysinfo::{Disks, System};
+
+pub const MAX_HARDWARE_NIX_BYTES: usize = 128 * 1024;
+
+pub const QEMU_VM_HARDWARE_NIX: &str = r#"{ modulesPath, ... }: {
+  imports = [ (modulesPath + "/virtualisation/qemu-vm.nix") ];
+  boot.loader.grub.enable = false;
+  virtualisation = {
+    memorySize = 1536;
+    cores = 2;
+    graphics = false;
+    diskSize = 8192;
+    writableStore = true;
+    writableStoreUseTmpfs = false;
+  };
+  services.getty.autologinUser = "root";
+  users.users.root.password = "";
+}
+"#;
+
+pub fn capture_hardware_nix() -> Option<String> {
+    capture_hardware_nix_from(
+        Path::new("/etc/deskix/hardware.nix"),
+        Path::new("/etc/nixos/hardware-configuration.nix"),
+        Path::new("/proc/mounts"),
+    )
+}
+
+pub fn capture_hardware_nix_from(
+    deskix_hw_path: &Path,
+    nixos_hw_path: &Path,
+    proc_mounts_path: &Path,
+) -> Option<String> {
+    for candidate in [deskix_hw_path, nixos_hw_path] {
+        if let Ok(content) = fs::read_to_string(candidate)
+            && !content.trim().is_empty()
+            && content.len() <= MAX_HARDWARE_NIX_BYTES
+        {
+            return Some(content);
+        }
+    }
+
+    if let Ok(mounts) = fs::read_to_string(proc_mounts_path) {
+        for line in mounts.lines() {
+            let mut cols = line.split_whitespace();
+            let _dev = cols.next();
+            let mountpoint = cols.next();
+            let fstype = cols.next();
+            if mountpoint == Some("/nix/.ro-store") && fstype == Some("9p") {
+                return Some(QEMU_VM_HARDWARE_NIX.to_string());
+            }
+        }
+    }
+
+    None
+}
 
 pub fn collect_hardware_summary() -> (String, HardwareSummary) {
     let sys = System::new_all();
@@ -67,5 +123,69 @@ impl TelemetryCollector {
             uptime_secs: System::uptime(),
             active_generation: read_active_generation(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_hardware_prefers_deskix_over_nixos_config() {
+        let dir = std::env::temp_dir().join(format!("deskix-hw-test-prio-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let deskix_hw = dir.join("deskix-hw.nix");
+        let nixos_hw = dir.join("nixos-hw.nix");
+        let mounts = dir.join("mounts");
+        fs::write(&deskix_hw, "{ ... }: { networking.domain = \"deskix\"; }\n").unwrap();
+        fs::write(&nixos_hw, "{ ... }: { networking.domain = \"nixos\"; }\n").unwrap();
+        fs::write(&mounts, "nix-store /nix/.ro-store 9p ro 0 0\n").unwrap();
+
+        let got = capture_hardware_nix_from(&deskix_hw, &nixos_hw, &mounts).unwrap();
+        assert!(got.contains("deskix"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capture_hardware_reads_nixos_hardware_configuration() {
+        let dir = std::env::temp_dir().join(format!("deskix-hw-test-nixos-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let deskix_hw = dir.join("missing.nix");
+        let nixos_hw = dir.join("hardware-configuration.nix");
+        let mounts = dir.join("mounts");
+        fs::write(&nixos_hw, "{ ... }: { boot.loader.systemd-boot.enable = true; }\n").unwrap();
+        fs::write(&mounts, "tmpfs /tmp tmpfs rw 0 0\n").unwrap();
+
+        let got = capture_hardware_nix_from(&deskix_hw, &nixos_hw, &mounts).unwrap();
+        assert!(got.contains("systemd-boot"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capture_hardware_falls_back_to_qemu_9p_mount() {
+        let dir = std::env::temp_dir().join(format!("deskix-hw-test-qemu-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let deskix_hw = dir.join("missing1.nix");
+        let nixos_hw = dir.join("missing2.nix");
+        let mounts = dir.join("mounts");
+        fs::write(&mounts, "nix-store /nix/.ro-store 9p ro,relatime 0 0\n").unwrap();
+
+        let got = capture_hardware_nix_from(&deskix_hw, &nixos_hw, &mounts).unwrap();
+        assert!(got.contains("qemu-vm.nix"));
+        assert!(got.contains("boot.loader.grub.enable = false"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn capture_hardware_returns_none_when_unavailable() {
+        let dir = std::env::temp_dir().join(format!("deskix-hw-test-none-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let deskix_hw = dir.join("missing1.nix");
+        let nixos_hw = dir.join("missing2.nix");
+        let mounts = dir.join("mounts");
+        fs::write(&mounts, "proc /proc proc rw 0 0\n").unwrap();
+
+        assert!(capture_hardware_nix_from(&deskix_hw, &nixos_hw, &mounts).is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

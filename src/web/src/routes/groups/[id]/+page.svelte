@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import {
 		createBuild,
@@ -163,6 +164,22 @@
 		}
 	}
 
+	async function pollGroupStatus() {
+		if (!groupId || !group) return;
+		try {
+			const allNodes = await listNodes();
+			groupNodes = allNodes.filter((n) => n.group_id === groupId);
+			const hasInFlightGen = generations.some(
+				(g) => g.status === 'building' || g.status === 'ready'
+			);
+			if (hasInFlightGen || activeTab === 'generations') {
+				await refreshGenerations();
+			}
+		} catch {
+			// ignore transient poll failures
+		}
+	}
+
 	$effect(() => {
 		const id = groupId;
 		if (id && id !== lastLoadedId) {
@@ -170,6 +187,11 @@
 			loading = true;
 			void loadAll(true);
 		}
+	});
+
+	onMount(() => {
+		const timer = setInterval(() => void pollGroupStatus(), 3000);
+		return () => clearInterval(timer);
 	});
 </script>
 
@@ -196,7 +218,7 @@
 					{/if}
 				</div>
 				<div class="font-mono text-[11px] text-muted-foreground">
-					{group.id} • {draftChannel} • {groupNodes.length}
+					{group.id} / {draftChannel} / {groupNodes.length}
 					{groupNodes.length === 1 ? 'node' : 'nodes'}
 				</div>
 			</div>
@@ -232,8 +254,8 @@
 
 		<div class="flex items-center gap-1 border-b">
 			{#each [
-				{ id: 'policy', label: 'Policy' },
-				{ id: 'nix', label: 'Raw .nix' },
+				{ id: 'policy', label: 'Settings' },
+				{ id: 'nix', label: 'Nix' },
 				{ id: 'secrets', label: 'Secrets' },
 				{ id: 'generations', label: 'Generations' },
 				{ id: 'nodes', label: `Nodes (${groupNodes.length})` }
@@ -305,7 +327,13 @@
 														? 'bg-emerald-500'
 														: 'bg-neutral-600'}"
 												></span>
-												{n.status}
+												<span
+													class={n.status === 'online'
+														? 'text-emerald-500'
+														: 'text-neutral-500'}
+												>
+													{n.status}
+												</span>
 											</span>
 										</Table.Cell>
 										<Table.Cell>
@@ -331,6 +359,7 @@
 			open={showPkgSearch}
 			selectedApps={draftPolicy.apps ?? []}
 			selectedFlatpaks={draftPolicy.flatpaks ?? []}
+			channel={draftChannel}
 			onAddApp={addApp}
 			onRemoveApp={removeApp}
 			onAddFlatpak={addFlatpak}

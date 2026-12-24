@@ -4,7 +4,7 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { formatTime } from '#lib/policy.js';
+	import { formatAuditAction, formatTime } from '#lib/policy.js';
 	import type { AuditLogView, SigningKeysView } from '#lib/types.js';
 
 	let logs = $state<AuditLogView[]>([]);
@@ -18,7 +18,7 @@
 	const categories = [
 		{ id: 'all', label: 'All' },
 		{ id: 'bind', label: 'Bind' },
-		{ id: 'policy', label: 'Policy' },
+		{ id: 'policy', label: 'Settings' },
 		{ id: 'deploy', label: 'Deploy' },
 		{ id: 'rollback', label: 'Rollback' },
 		{ id: 'secret', label: 'Secrets' },
@@ -41,6 +41,7 @@
 			return (
 				entry.actor.toLowerCase().includes(q) ||
 				entry.action.toLowerCase().includes(q) ||
+				formatAuditAction(entry.action).toLowerCase().includes(q) ||
 				entry.target.toLowerCase().includes(q) ||
 				entry.details.toLowerCase().includes(q)
 			);
@@ -111,7 +112,7 @@
 			<Card.Content class="space-y-3 pt-4 font-mono text-xs">
 				<div class="space-y-1">
 					<div class="flex items-center justify-between">
-						<span class="text-[11px] uppercase text-muted-foreground">org_signing_pub</span>
+						<span class="text-[11px] uppercase text-muted-foreground">Org Signing Key</span>
 						<Button
 							variant="ghost"
 							size="xs"
@@ -124,7 +125,7 @@
 				</div>
 				<div class="space-y-1">
 					<div class="flex items-center justify-between">
-						<span class="text-[11px] uppercase text-muted-foreground">cache_pub</span>
+						<span class="text-[11px] uppercase text-muted-foreground">Cache Public Key</span>
 						<Button
 							variant="ghost"
 							size="xs"
@@ -189,7 +190,7 @@
 									{entry.actor.length > 12 ? entry.actor.slice(0, 12) : entry.actor}
 								</Table.Cell>
 								<Table.Cell class="font-mono text-xs {actionColor(entry.action)}">
-									{entry.action}
+									{formatAuditAction(entry.action)}
 								</Table.Cell>
 								<Table.Cell class="max-w-xs truncate font-mono text-[11px] text-neutral-300" title={entry.target}>
 									{entry.target}

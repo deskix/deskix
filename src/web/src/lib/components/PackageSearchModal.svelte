@@ -10,6 +10,7 @@
 		selectedFlatpaks: string[];
 		inheritedApps?: string[];
 		inheritedFlatpaks?: string[];
+		channel?: string;
 		onAddApp: (name: string) => void;
 		onRemoveApp: (name: string) => void;
 		onAddFlatpak: (id: string) => void;
@@ -23,6 +24,7 @@
 		selectedFlatpaks,
 		inheritedApps = [],
 		inheritedFlatpaks = [],
+		channel,
 		onAddApp,
 		onRemoveApp,
 		onAddFlatpak,
@@ -111,7 +113,7 @@
 		loading = true;
 		errorMsg = null;
 		try {
-			const data = await searchPackages(q, k);
+			const data = await searchPackages(q, k, channel);
 			if (seq !== reqSeq) return;
 			results = data;
 			activeIndex = 0;
@@ -229,7 +231,7 @@
 			<div class="min-h-0 flex-1 overflow-y-auto">
 				{#if allRows.length === 0 && !loading}
 					<div class="py-10 text-center font-mono text-xs text-muted-foreground">
-						No matches.
+						{trimmedQuery === '' && kind === 'nixpkgs' ? 'Type to search nixpkgs.' : 'No matches.'}
 					</div>
 				{:else}
 					{#each allRows as item, i (`${item.source}:${item.name}:${i < customRows.length ? 'c' : 'r'}`)}
@@ -285,7 +287,7 @@
 			</div>
 
 			<div class="flex items-center justify-between border-t bg-black px-3 py-1.5 font-mono text-[10px] text-muted-foreground">
-				<span>↑↓ navigate · enter toggle</span>
+				<span>up/down navigate, enter toggle</span>
 				<span>esc close</span>
 			</div>
 		</div>

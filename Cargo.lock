@@ -449,6 +449,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hex",
  "mime_guess",
+ "reqwest",
  "ring",
  "rust-embed",
  "serde",

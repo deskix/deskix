@@ -21,7 +21,16 @@ pub struct StagedTarget {
     pub workspace_dir: PathBuf,
     pub policy_json: String,
     pub custom_nix: String,
+    pub hardware_nix: String,
     pub channel: String,
+}
+
+pub fn is_placeholder_or_empty_hardware(hw: &str) -> bool {
+    let trimmed = hw.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    trimmed.contains("fileSystems.\"/\"") && trimmed.contains("/dev/null")
 }
 
 pub fn validate_channel(channel: &str) -> Result<String, String> {
@@ -218,6 +227,7 @@ pub async fn load_and_stage_with_override(
             let mut policy: Policy = serde_json::from_str(&p_str).unwrap_or_default();
             let mut custom_nix: String = row.get("custom_nix");
             let mut channel: String = row.get("channel");
+            let mut hardware_nix = String::new();
             if let Some(ov) = draft {
                 if let Some(ref p) = ov.policy {
                     policy = p.clone();
@@ -225,11 +235,34 @@ pub async fn load_and_stage_with_override(
                 if let Some(ref c) = ov.custom_nix {
                     custom_nix = c.clone();
                 }
+                if let Some(ref hw) = ov.hardware_nix {
+                    hardware_nix = hw.clone();
+                }
                 if let Some(ref ch) = ov.channel {
                     channel = ch.clone();
                 }
             }
-            (policy, String::new(), custom_nix, String::new(), channel)
+            if draft.and_then(|ov| ov.hardware_nix.as_ref()).is_none() {
+                let hw_rows = sqlx::query("SELECT hardware_nix FROM nodes WHERE group_id = ?")
+                    .bind(target_id)
+                    .fetch_all(&state.db)
+                    .await
+                    .map_err(|e| format!("db: {e}"))?;
+                let mut unique_hw: Vec<String> = Vec::new();
+                for hw_row in hw_rows {
+                    let h: String = hw_row.get("hardware_nix");
+                    let t = h.trim();
+                    if !is_placeholder_or_empty_hardware(t)
+                        && !unique_hw.iter().any(|u| u.trim() == t)
+                    {
+                        unique_hw.push(h);
+                    }
+                }
+                if unique_hw.len() == 1 {
+                    hardware_nix = unique_hw.remove(0);
+                }
+            }
+            (policy, String::new(), custom_nix, hardware_nix, channel)
         }
         "node" => {
             let node_row = sqlx::query(
@@ -317,6 +350,7 @@ pub async fn load_and_stage_with_override(
         workspace_dir,
         policy_json,
         custom_nix: custom_nix_snapshot,
+        hardware_nix,
         channel,
     })
 }
@@ -457,6 +491,49 @@ pub async fn eval_target(
     let raw: RawEvalOutput =
         serde_json::from_slice(&out.stdout).map_err(|e| format!("parse eval json: {e}"))?;
 
+    let mut warnings = Vec::new();
+    match target_type {
+        "node" if is_placeholder_or_empty_hardware(&staged.hardware_nix) => {
+            warnings.push(
+                "Node hardware.nix is missing or placeholder; deploy blocked until hardware profile is set"
+                    .to_string(),
+            );
+        }
+        "group" => {
+            let rows = sqlx::query("SELECT hostname, hardware_nix FROM nodes WHERE group_id = ?")
+                .bind(target_id)
+                .fetch_all(&state.db)
+                .await
+                .map_err(|e| format!("db: {e}"))?;
+            let mut missing_hosts: Vec<String> = Vec::new();
+            let mut distinct_hw: Vec<String> = Vec::new();
+            for row in rows {
+                let host: String = row.get("hostname");
+                let hw: String = row.get("hardware_nix");
+                if is_placeholder_or_empty_hardware(&hw) {
+                    missing_hosts.push(host);
+                } else {
+                    let t = hw.trim();
+                    if !distinct_hw.iter().any(|existing| existing == t) {
+                        distinct_hw.push(t.to_string());
+                    }
+                }
+            }
+            if !missing_hosts.is_empty() {
+                warnings.push(format!(
+                    "Missing or placeholder hardware.nix on: {}; deploy blocked",
+                    missing_hosts.join(", ")
+                ));
+            }
+            if distinct_hw.len() > 1 {
+                warnings.push(
+                    "Group has heterogeneous hardware profiles; deploy per-node".to_string(),
+                );
+            }
+        }
+        _ => {}
+    }
+
     Ok(EvalDiffView {
         target_type: target_type.to_string(),
         target_id: target_id.to_string(),
@@ -468,6 +545,7 @@ pub async fn eval_target(
         gc_options: raw.gc_options,
         configuration_limit: raw.configuration_limit,
         errors: Vec::new(),
+        warnings,
     })
 }
 
@@ -854,6 +932,50 @@ mod tests {
         assert_eq!(db_policy, "{}");
         assert_eq!(db_custom, "");
 
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn detects_placeholder_and_empty_hardware() {
+        assert!(is_placeholder_or_empty_hardware(""));
+        assert!(is_placeholder_or_empty_hardware("   \n\t "));
+        assert!(is_placeholder_or_empty_hardware(
+            "{ ... }: { fileSystems.\"/\" = { device = \"/dev/null\"; fsType = \"ext4\"; }; }"
+        ));
+        assert!(!is_placeholder_or_empty_hardware(
+            "{ modulesPath, ... }: { imports = [ (modulesPath + \"/virtualisation/qemu-vm.nix\") ]; }"
+        ));
+        assert!(!is_placeholder_or_empty_hardware(
+            "{ ... }: { fileSystems.\"/\" = { device = \"/dev/nvme0n1p2\"; fsType = \"ext4\"; }; }"
+        ));
+    }
+
+    #[tokio::test]
+    async fn group_staging_uses_single_shared_hardware_profile() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        let hw = "{ modulesPath, ... }: { imports = [ (modulesPath + \"/virtualisation/qemu-vm.nix\") ]; boot.loader.grub.enable = false; }\n";
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, hardware_nix, status, created_at)
+             VALUES ('n1', 'vm-1', 'default', 'pk1', ?, 'offline', 1)",
+        )
+        .bind(hw)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let data_dir = std::env::temp_dir().join(format!("deskix-group-hw-test-{}", Uuid::new_v4()));
+        let keys = crate::keys::ServerKeys::load_or_create(&data_dir).unwrap();
+        let repo_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let state = AppState::new(db, keys, data_dir.clone(), repo_dir, None);
+
+        let staged = load_and_stage(&state, "group", "default", "eval-grp-hw")
+            .await
+            .unwrap();
+        assert!(staged.hardware_nix.contains("qemu-vm.nix"));
         let _ = fs::remove_dir_all(&data_dir);
     }
 }

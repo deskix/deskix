@@ -1,5 +1,6 @@
 use crate::builder::{
-    DraftOverride, dispatch_deploy, eval_target, load_and_stage, spawn_build, validate_channel,
+    DraftOverride, dispatch_deploy, eval_target, is_placeholder_or_empty_hardware, load_and_stage,
+    spawn_build, validate_channel,
 };
 use crate::cache::index_closure;
 use crate::packages::search_packages as run_package_search;
@@ -65,6 +66,7 @@ pub struct RollbackNodeRequest {
 pub struct PackageSearchQuery {
     pub q: Option<String>,
     pub kind: Option<String>,
+    pub channel: Option<String>,
 }
 
 pub async fn search_packages(
@@ -73,7 +75,7 @@ pub async fn search_packages(
 ) -> Json<Vec<PackageSearchItem>> {
     let q = query.q.unwrap_or_default();
     let kind = query.kind.unwrap_or_else(|| "all".to_string());
-    Json(run_package_search(&state, &q, &kind).await)
+    Json(run_package_search(&state, &q, &kind, query.channel.as_deref()).await)
 }
 
 pub async fn validate_canary_nodes(
@@ -145,10 +147,105 @@ pub async fn get_keys(State(state): State<AppState>) -> Json<SigningKeysView> {
     })
 }
 
+pub async fn validate_deploy_hardware(
+    db: &sqlx::SqlitePool,
+    target_type: &str,
+    target_id: &str,
+    only_node_ids: Option<&[String]>,
+) -> Result<(), ApiError> {
+    match target_type {
+        "node" => {
+            let row = sqlx::query("SELECT hostname, hardware_nix FROM nodes WHERE id = ?")
+                .bind(target_id)
+                .fetch_optional(db)
+                .await?
+                .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "node not found".into()))?;
+            let hostname: String = row.get("hostname");
+            let hw: String = row.get("hardware_nix");
+            if is_placeholder_or_empty_hardware(&hw) {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "cannot deploy to node '{hostname}': hardware.nix is missing or still placeholder"
+                    ),
+                ));
+            }
+            Ok(())
+        }
+        "group" => {
+            let rows = if let Some(ids) = only_node_ids
+                && !ids.is_empty()
+            {
+                let mut collected = Vec::new();
+                for nid in ids {
+                    if let Some(r) = sqlx::query(
+                        "SELECT id, hostname, hardware_nix FROM nodes WHERE id = ? AND group_id = ?",
+                    )
+                    .bind(nid)
+                    .bind(target_id)
+                    .fetch_optional(db)
+                    .await?
+                    {
+                        collected.push(r);
+                    }
+                }
+                collected
+            } else {
+                sqlx::query("SELECT id, hostname, hardware_nix FROM nodes WHERE group_id = ?")
+                    .bind(target_id)
+                    .fetch_all(db)
+                    .await?
+            };
+
+            let mut missing_hosts: Vec<String> = Vec::new();
+            let mut distinct_hw: Vec<String> = Vec::new();
+            for row in rows {
+                let host: String = row.get("hostname");
+                let hw: String = row.get("hardware_nix");
+                if is_placeholder_or_empty_hardware(&hw) {
+                    missing_hosts.push(host);
+                } else {
+                    let t = hw.trim();
+                    if !distinct_hw.iter().any(|existing| existing == t) {
+                        distinct_hw.push(t.to_string());
+                    }
+                }
+            }
+            if !missing_hosts.is_empty() {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    format!(
+                        "cannot deploy: hardware.nix is missing or still placeholder on {}",
+                        missing_hosts.join(", ")
+                    ),
+                ));
+            }
+            if distinct_hw.len() > 1 {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "cannot deploy shared group closure to heterogeneous hardware; deploy per-node"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "target_type must be 'group' or 'node'".into(),
+        )),
+    }
+}
+
 pub async fn create_bind(
     State(state): State<AppState>,
     Json(req): Json<BindRequest>,
 ) -> Result<(StatusCode, Json<BindResponse>), ApiError> {
+    if req.hardware_nix.len() > 131_072 {
+        return Err(ApiError(
+            StatusCode::BAD_REQUEST,
+            "hardware_nix exceeds 128 KiB limit".into(),
+        ));
+    }
     let existing_node = sqlx::query("SELECT id FROM nodes WHERE public_key = ?")
         .bind(&req.public_key)
         .fetch_optional(&state.db)
@@ -198,14 +295,15 @@ pub async fn create_bind(
     let expires_at = now + ttl_secs as i64;
 
     sqlx::query(
-        "INSERT INTO bindings (id, bind_code, hostname, public_key, hardware_json, status, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+        "INSERT INTO bindings (id, bind_code, hostname, public_key, hardware_json, hardware_nix, status, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
     )
     .bind(&binding_id)
     .bind(&bind_code)
     .bind(&req.hostname)
     .bind(&req.public_key)
     .bind(&hw_json)
+    .bind(&req.hardware_nix)
     .bind(expires_at)
     .bind(now)
     .execute(&state.db)
@@ -334,7 +432,7 @@ pub async fn approve_binding(
     }
 
     let row = sqlx::query(
-        "SELECT hostname, public_key, hardware_json, status, expires_at
+        "SELECT hostname, public_key, hardware_json, hardware_nix, status, expires_at
          FROM bindings WHERE id = ?",
     )
     .bind(&id)
@@ -359,19 +457,21 @@ pub async fn approve_binding(
     let hostname: String = row.get("hostname");
     let public_key: String = row.get("public_key");
     let hardware_json: String = row.get("hardware_json");
+    let hardware_nix: String = row.get("hardware_nix");
     let node_id = Uuid::new_v4().to_string();
     let cache_token = generate_nonce_hex()
         .map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
 
     sqlx::query(
-        "INSERT INTO nodes (id, hostname, group_id, public_key, hardware_json, cache_token, status, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'offline', ?)",
+        "INSERT INTO nodes (id, hostname, group_id, public_key, hardware_json, hardware_nix, cache_token, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'offline', ?)",
     )
     .bind(&node_id)
     .bind(&hostname)
     .bind(&group_id)
     .bind(&public_key)
     .bind(&hardware_json)
+    .bind(&hardware_nix)
     .bind(&cache_token)
     .bind(now)
     .execute(&mut *tx)
@@ -901,6 +1001,12 @@ pub async fn create_build(
         None => None,
     };
 
+    let deploy = req.deploy.unwrap_or(false);
+    if deploy {
+        validate_deploy_hardware(&state.db, &req.target_type, &req.target_id, canary_ids.as_deref())
+            .await?;
+    }
+
     let id = Uuid::new_v4().to_string();
     let staged = load_and_stage(
         &state,
@@ -913,7 +1019,6 @@ pub async fn create_build(
 
     let label = req.label.unwrap_or_default();
     let now = unix_now();
-    let deploy = req.deploy.unwrap_or(false);
 
     sqlx::query(
         "INSERT INTO generations (id, target_type, target_id, label, policy_snapshot, custom_nix_snapshot, status, created_at)
@@ -1070,6 +1175,8 @@ pub async fn deploy_generation(
         }
         None => None,
     };
+
+    validate_deploy_hardware(&state.db, &target_type, &target_id, canary_ids.as_deref()).await?;
 
     index_closure(&state, &store_path)
         .await
@@ -1330,5 +1437,54 @@ mod tests {
             validate_canary_nodes(&db, "node", "n1", &["n1".into()]).await.unwrap(),
             vec!["n1"]
         );
+    }
+
+    #[tokio::test]
+    async fn validates_deploy_hardware_guardrails() {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&db).await.unwrap();
+        sqlx::query("INSERT INTO groups (id, name, created_at) VALUES ('same', 'Same', 1), ('mixed', 'Mixed', 2)")
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let hw_a = "{ modulesPath, ... }: { imports = [ (modulesPath + \"/virtualisation/qemu-vm.nix\") ]; boot.loader.grub.enable = false; }";
+        let hw_b = "{ ... }: { fileSystems.\"/\" = { device = \"/dev/nvme0n1p2\"; fsType = \"ext4\"; }; }";
+        let hw_ph = "{ ... }: { fileSystems.\"/\" = { device = \"/dev/null\"; fsType = \"ext4\"; }; }";
+
+        sqlx::query(
+            "INSERT INTO nodes (id, hostname, group_id, public_key, hardware_nix, status, created_at)
+             VALUES ('empty', 'empty-host', 'default', 'pk1', '', 'offline', 1),
+                    ('ph', 'ph-host', 'default', 'pk2', ?, 'offline', 1),
+                    ('s1', 's1-host', 'same', 'pk3', ?, 'offline', 1),
+                    ('s2', 's2-host', 'same', 'pk4', ?, 'offline', 1),
+                    ('m1', 'm1-host', 'mixed', 'pk5', ?, 'offline', 1),
+                    ('m2', 'm2-host', 'mixed', 'pk6', ?, 'offline', 1)",
+        )
+        .bind(hw_ph)
+        .bind(hw_a)
+        .bind(hw_a)
+        .bind(hw_a)
+        .bind(hw_b)
+        .execute(&db)
+        .await
+        .unwrap();
+
+        // Empty and placeholder single nodes are rejected.
+        assert!(validate_deploy_hardware(&db, "node", "empty", None).await.is_err());
+        assert!(validate_deploy_hardware(&db, "node", "ph", None).await.is_err());
+        // Valid single node is allowed.
+        assert!(validate_deploy_hardware(&db, "node", "s1", None).await.is_ok());
+
+        // Group with missing/placeholder nodes is rejected.
+        assert!(validate_deploy_hardware(&db, "group", "default", None).await.is_err());
+        // Homogeneous group is allowed.
+        assert!(validate_deploy_hardware(&db, "group", "same", None).await.is_ok());
+        // Heterogeneous group is rejected for full deploy, allowed for single canary.
+        assert!(validate_deploy_hardware(&db, "group", "mixed", None).await.is_err());
+        assert!(validate_deploy_hardware(&db, "group", "mixed", Some(&["m1".into()])).await.is_ok());
     }
 }
