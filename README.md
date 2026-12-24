@@ -2,7 +2,7 @@
 
 Open-source fleet management for NixOS workstations and endpoints.
 
-Deskix lets you manage Linux laptops, desktops, and VMs from a single self-hosted web interface without fleet-wide root SSH keys, fragile scripts, or putting secrets into `/nix/store`.
+Deskix lets you manage Linux laptops, desktops, and VMs from a single self-hosted web interface.
 
 Current version: `v0.3.0` (early release, under active development).
 
