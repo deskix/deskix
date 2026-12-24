@@ -198,7 +198,7 @@
 					value={query}
 					oninput={handleInput}
 					placeholder="Search nixpkgs or flatpak..."
-					class="w-full bg-transparent font-mono text-xs text-foreground placeholder:text-muted-foreground outline-none"
+					class="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
 				/>
 				<Button variant="ghost" size="xs" onclick={onClose}>Esc</Button>
 			</div>
@@ -208,7 +208,7 @@
 					{#each ['all', 'nixpkgs', 'flatpak'] as tab (tab)}
 						<button
 							type="button"
-							class="border px-2 py-0.5 font-mono text-[11px] {kind === tab
+							class="border px-2 py-0.5 text-[11px] {kind === tab
 								? 'border-foreground bg-secondary text-foreground'
 								: 'border-transparent text-muted-foreground hover:text-foreground'}"
 							onclick={() => setKind(tab as 'all' | 'nixpkgs' | 'flatpak')}
@@ -217,20 +217,20 @@
 						</button>
 					{/each}
 				</div>
-				<span class="font-mono text-[11px] text-muted-foreground">
+				<span class="text-[11px] text-muted-foreground">
 					{#if loading}searching…{:else}{allRows.length} items{/if}
 				</span>
 			</div>
 
 			{#if errorMsg}
-				<div class="border-b border-destructive/40 px-3 py-2 font-mono text-xs text-destructive">
+				<div class="border-b border-destructive/40 px-3 py-2 text-xs text-destructive">
 					{errorMsg}
 				</div>
 			{/if}
 
 			<div class="min-h-0 flex-1 overflow-y-auto">
 				{#if allRows.length === 0 && !loading}
-					<div class="py-10 text-center font-mono text-xs text-muted-foreground">
+					<div class="py-10 text-center text-xs text-muted-foreground">
 						{trimmedQuery === '' && kind === 'nixpkgs' ? 'Type to search nixpkgs.' : 'No matches.'}
 					</div>
 				{:else}
@@ -252,7 +252,7 @@
 									<span class="truncate font-mono text-xs text-foreground">
 										{isCustom ? `+ ${item.name}` : item.name}
 									</span>
-									<span class="border px-1.5 py-0 font-mono text-[10px] text-muted-foreground">
+									<span class="border px-1.5 py-0 text-[10px] text-muted-foreground">
 										{item.source}
 									</span>
 									{#if item.version}
@@ -268,7 +268,7 @@
 								{/if}
 							</div>
 
-							<div class="shrink-0 font-mono text-[11px]">
+							<div class="shrink-0 text-[11px]">
 								{#if added}
 									<span class="border border-emerald-500/40 px-1.5 py-0.5 text-emerald-500">
 										Added
@@ -286,7 +286,7 @@
 				{/if}
 			</div>
 
-			<div class="flex items-center justify-between border-t bg-black px-3 py-1.5 font-mono text-[10px] text-muted-foreground">
+			<div class="flex items-center justify-between border-t bg-black px-3 py-1.5 text-[10px] text-muted-foreground">
 				<span>up/down navigate, enter toggle</span>
 				<span>esc close</span>
 			</div>

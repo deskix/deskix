@@ -169,7 +169,7 @@
 			<div class="flex items-center justify-between border-b bg-black px-4 py-3">
 				<div>
 					<h2 class="text-sm font-semibold">Dry Run</h2>
-					<div class="font-mono text-[11px] text-muted-foreground">
+					<div class="text-[11px] text-muted-foreground">
 						{targetType}: {targetName}
 					</div>
 				</div>
@@ -184,10 +184,10 @@
 			<div class="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
 				<section class="space-y-2 border bg-black p-3">
 					<div class="flex items-center justify-between">
-						<span class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+						<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
 							Affected Nodes
 						</span>
-						<span class="font-mono text-xs">
+						<span class="text-xs">
 							{affectedNodes.length} {affectedNodes.length === 1 ? 'node' : 'nodes'},
 							<span class="text-emerald-500">{onlineCount} online</span>,
 							<span class="text-muted-foreground">{offlineCount} offline</span>
@@ -196,7 +196,7 @@
 					{#if affectedNodes.length > 0}
 						<div class="flex flex-wrap gap-1.5">
 							{#each affectedNodes as n (n.id)}
-								<span class="inline-flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[11px]">
+								<span class="inline-flex items-center gap-1.5 border px-2 py-0.5 text-[11px]">
 									<span
 										class="h-1.5 w-1.5 rounded-full {n.status === 'online'
 											? 'bg-emerald-500'
@@ -217,11 +217,11 @@
 				</section>
 
 				<section class="space-y-2 border bg-black p-3">
-					<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 						Changes
 					</span>
 					{#if !diff.hasChanges}
-						<div class="font-mono text-xs text-muted-foreground">No unsaved changes.</div>
+						<div class="text-xs text-muted-foreground">No unsaved changes.</div>
 					{:else}
 						<div class="space-y-1 font-mono text-xs">
 							{#if diff.channelChange}
@@ -302,17 +302,17 @@
 
 				<section class="space-y-2 border bg-black p-3">
 					<div class="flex items-center justify-between">
-						<span class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+						<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
 							Nix Eval
 						</span>
 						{#if evaluating}
-							<span class="font-mono text-[11px] text-amber-400">evaluating…</span>
+							<span class="text-[11px] text-amber-400">evaluating…</span>
 						{:else if hasEvalErrors}
-							<span class="border border-red-500/40 px-1.5 py-0 font-mono text-[10px] text-red-500">
+							<span class="border border-red-500/40 px-1.5 py-0 text-[10px] text-red-500">
 								Error
 							</span>
 						{:else if evalResult}
-							<span class="border border-emerald-500/40 px-1.5 py-0 font-mono text-[10px] text-emerald-500">
+							<span class="border border-emerald-500/40 px-1.5 py-0 text-[10px] text-emerald-500">
 								Eval OK
 							</span>
 						{/if}
@@ -354,17 +354,17 @@
 				</section>
 
 				<section class="space-y-3 border bg-black p-3">
-					<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 						Rollout
 					</span>
 
 					<label class="block space-y-1">
-						<span class="font-mono text-[11px] text-muted-foreground">Label (optional)</span>
+						<span class="text-[11px] text-muted-foreground">Label (optional)</span>
 						<input
 							type="text"
 							bind:value={label}
 							placeholder="enable firewall 443"
-							class="h-8 w-full border bg-[#050505] px-2.5 font-mono text-xs outline-none focus:border-ring"
+							class="h-8 w-full border bg-[#050505] px-2.5 text-xs outline-none focus:border-ring"
 						/>
 					</label>
 
@@ -373,7 +373,7 @@
 							<div class="flex items-center border">
 								<button
 									type="button"
-									class="flex-1 px-2.5 py-1 font-mono text-xs {rolloutMode === 'full'
+									class="flex-1 px-2.5 py-1 text-xs {rolloutMode === 'full'
 										? 'bg-primary text-primary-foreground'
 										: 'text-muted-foreground hover:text-foreground'}"
 									onclick={() => setRolloutMode('full')}
@@ -382,7 +382,7 @@
 								</button>
 								<button
 									type="button"
-									class="flex-1 px-2.5 py-1 font-mono text-xs {rolloutMode === 'canary'
+									class="flex-1 px-2.5 py-1 text-xs {rolloutMode === 'canary'
 										? 'bg-primary text-primary-foreground'
 										: 'text-muted-foreground hover:text-foreground'}"
 									onclick={() => setRolloutMode('canary')}
@@ -394,7 +394,7 @@
 							{#if rolloutMode === 'canary'}
 								<div class="max-h-40 space-y-1 overflow-y-auto border bg-[#050505] p-2">
 									{#each affectedNodes as n (n.id)}
-										<label class="flex cursor-pointer items-center justify-between gap-2 px-1.5 py-1 font-mono text-xs hover:bg-accent">
+										<label class="flex cursor-pointer items-center justify-between gap-2 px-1.5 py-1 text-xs hover:bg-accent">
 											<span class="flex items-center gap-2">
 												<input
 													type="checkbox"
@@ -420,7 +420,7 @@
 				</section>
 
 				{#if execError}
-					<div class="border border-destructive/40 px-3 py-2 font-mono text-xs text-destructive">
+					<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
 						{execError}
 					</div>
 				{/if}

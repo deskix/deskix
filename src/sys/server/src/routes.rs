@@ -1,3 +1,4 @@
+use crate::auth::AuthUser;
 use crate::builder::{
     DraftOverride, dispatch_deploy, eval_target, is_placeholder_or_empty_hardware, load_and_stage,
     spawn_build, validate_channel,
@@ -7,7 +8,7 @@ use crate::packages::search_packages as run_package_search;
 use crate::state::{AppState, unix_now};
 use crate::ws::{push_secrets_for_scope, push_secrets_to_node};
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -411,6 +412,7 @@ pub async fn list_bindings(
 
 pub async fn approve_binding(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     body: Option<Json<ApproveBindRequest>>,
 ) -> Result<Json<NodeView>, ApiError> {
@@ -486,7 +488,7 @@ pub async fn approve_binding(
     tx.commit().await?;
 
     state
-        .record_audit("admin", "node.bind_approve", &node_id, &hostname)
+        .record_audit(&user.username, "node.bind_approve", &node_id, &hostname)
         .await;
 
     let hardware: HardwareSummary = serde_json::from_str(&hardware_json).unwrap_or_default();
@@ -507,6 +509,7 @@ pub async fn approve_binding(
 
 pub async fn reject_binding(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let res =
@@ -522,7 +525,7 @@ pub async fn reject_binding(
         ));
     }
     state
-        .record_audit("admin", "node.bind_reject", &id, "")
+        .record_audit(&user.username, "node.bind_reject", &id, "")
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -612,6 +615,7 @@ pub async fn get_node(
 
 pub async fn update_node_policy(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     Json(req): Json<UpdateNodePolicyRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -672,13 +676,14 @@ pub async fn update_node_policy(
         String::new()
     };
     state
-        .record_audit("admin", "node.policy_update", &id, &details)
+        .record_audit(&user.username, "node.policy_update", &id, &details)
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn rollback_node(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(node_id): Path<String>,
     body: Option<Json<RollbackNodeRequest>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -760,7 +765,7 @@ pub async fn rollback_node(
 
     state
         .record_audit(
-            "admin",
+            &user.username,
             "node.rollback_trigger",
             &node_id,
             &format!("{gen_id} -> {store_path}"),
@@ -776,6 +781,7 @@ pub async fn rollback_node(
 
 pub async fn delete_node(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     sqlx::query("DELETE FROM bindings WHERE assigned_node_id = ?")
@@ -794,7 +800,7 @@ pub async fn delete_node(
 
     // Dropping the mpsc::Sender immediately disconnects the live WebSocket loop
     state.live_nodes.write().await.remove(&id);
-    state.record_audit("admin", "node.delete", &id, "").await;
+    state.record_audit(&user.username, "node.delete", &id, "").await;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -851,6 +857,7 @@ pub async fn get_group(
 
 pub async fn create_group(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Json(req): Json<CreateGroupRequest>,
 ) -> Result<(StatusCode, Json<GroupView>), ApiError> {
     let name = req.name.trim().to_string();
@@ -908,7 +915,7 @@ pub async fn create_group(
     .await?;
 
     state
-        .record_audit("admin", "group.create", &id, &format!("name={name}, channel={channel}"))
+        .record_audit(&user.username, "group.create", &id, &format!("name={name}, channel={channel}"))
         .await;
 
     Ok((
@@ -926,6 +933,7 @@ pub async fn create_group(
 
 pub async fn update_group_policy(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     Json(req): Json<UpdateGroupPolicyRequest>,
 ) -> Result<StatusCode, ApiError> {
@@ -955,7 +963,7 @@ pub async fn update_group_policy(
         .await?;
 
     state
-        .record_audit("admin", "group.policy_update", &id, &format!("channel={channel}"))
+        .record_audit(&user.username, "group.policy_update", &id, &format!("channel={channel}"))
         .await;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -986,6 +994,7 @@ pub async fn eval_policy(
 
 pub async fn create_build(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Json(req): Json<BuildRequest>,
 ) -> Result<(StatusCode, Json<GenerationView>), ApiError> {
     let canary_ids = match req.canary_node_ids {
@@ -1040,7 +1049,7 @@ pub async fn create_build(
         format!("{}:{}", req.target_type, req.target_id)
     };
     state
-        .record_audit("admin", "generation.build_start", &id, &audit_detail)
+        .record_audit(&user.username, "generation.build_start", &id, &audit_detail)
         .await;
 
     let view = GenerationView {
@@ -1135,6 +1144,7 @@ pub async fn get_generation(
 
 pub async fn deploy_generation(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
     body: Option<Json<DeployGenerationRequest>>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
@@ -1199,7 +1209,7 @@ pub async fn deploy_generation(
         format!("{target_type}:{target_id} -> {store_path}")
     };
     state
-        .record_audit("admin", "generation.deploy", &id, &audit_detail)
+        .record_audit(&user.username, "generation.deploy", &id, &audit_detail)
         .await;
 
     Ok(Json(serde_json::json!({
@@ -1249,6 +1259,7 @@ pub async fn list_secrets(
 
 pub async fn set_secret(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Json(req): Json<SetSecretRequest>,
 ) -> Result<Json<SecretMetaView>, ApiError> {
     if !matches!(req.scope_type.as_str(), "group" | "node") {
@@ -1332,7 +1343,7 @@ pub async fn set_secret(
     // Log name and scope only, never secret contents.
     state
         .record_audit(
-            "admin",
+            &user.username,
             "secret.set",
             &format!("{}:{}", req.scope_type, req.scope_id),
             &req.name,
@@ -1352,6 +1363,7 @@ pub async fn set_secret(
 
 pub async fn delete_secret(
     State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let row = sqlx::query("SELECT scope_type, scope_id, name FROM secrets WHERE id = ?")
@@ -1372,7 +1384,7 @@ pub async fn delete_secret(
     push_secrets_for_scope(&state, &scope_type, &scope_id).await;
 
     state
-        .record_audit("admin", "secret.delete", &format!("{scope_type}:{scope_id}"), &name)
+        .record_audit(&user.username, "secret.delete", &format!("{scope_type}:{scope_id}"), &name)
         .await;
     Ok(StatusCode::NO_CONTENT)
 }

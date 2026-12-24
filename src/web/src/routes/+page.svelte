@@ -91,7 +91,7 @@
 
 <div class="space-y-6">
 	{#if errorMsg}
-		<div class="border border-destructive/50 px-4 py-3 font-mono text-xs text-destructive">
+		<div class="border border-destructive/50 px-4 py-3 text-xs text-destructive">
 			{errorMsg}
 		</div>
 	{/if}
@@ -142,7 +142,7 @@
 						<div class="flex flex-wrap items-center gap-2">
 							<select
 								bind:value={selectedGroupByBind[b.id]}
-								class="h-8 border bg-black px-2.5 font-mono text-xs"
+								class="h-8 border bg-black px-2.5 text-xs"
 							>
 								{#each groups as g (g.id)}
 									<option value={g.id}>{g.name}</option>
@@ -176,7 +176,7 @@
 		</Card.Header>
 		<Card.Content>
 			{#if nodes.length === 0}
-				<div class="py-10 text-center font-mono text-xs text-muted-foreground">
+				<div class="py-10 text-center text-xs text-muted-foreground">
 					No nodes bound.
 				</div>
 			{:else}
@@ -217,7 +217,7 @@
 													{node.hostname}
 												</a>
 												<span
-													class="font-mono text-[10px] {node.status === 'online'
+													class="text-[10px] {node.status === 'online'
 														? 'text-emerald-500'
 														: 'text-neutral-500'}"
 												>
@@ -282,7 +282,7 @@
 											{shortGen(node.telemetry.active_generation)}
 										</code>
 										{#if isSyncing}
-											<span class="border border-amber-500/40 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+											<span class="border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400">
 												Syncing
 											</span>
 										{/if}

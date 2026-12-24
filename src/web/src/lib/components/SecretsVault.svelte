@@ -94,13 +94,8 @@
 </script>
 
 <div class="space-y-4">
-	<div class="flex flex-wrap items-center justify-between gap-2 border bg-[#050505] px-3 py-2 font-mono text-[11px] text-muted-foreground">
-		<span>RAM tmpfs / 0400 root / never in /nix/store</span>
-		<span>write-only</span>
-	</div>
-
 	{#if errorMsg}
-		<div class="border border-destructive/40 px-3 py-2 font-mono text-xs text-destructive">
+		<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
 			{errorMsg}
 		</div>
 	{/if}
@@ -113,7 +108,7 @@
 			<form class="space-y-3" onsubmit={handleSubmit}>
 				<div class="grid gap-3 sm:grid-cols-2">
 					<label class="space-y-1">
-						<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+						<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 							Name
 						</span>
 						<input
@@ -126,12 +121,12 @@
 
 					<div class="space-y-1">
 						<div class="flex items-center justify-between">
-							<span class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+							<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
 								Value
 							</span>
 							<button
 								type="button"
-								class="font-mono text-[10px] text-muted-foreground hover:text-foreground"
+								class="text-[10px] text-muted-foreground hover:text-foreground"
 								onclick={() => (reveal = !reveal)}
 							>
 								{reveal ? 'hide' : 'show'}
@@ -172,7 +167,7 @@
 		</Card.Header>
 		<Card.Content class="p-0">
 			{#if secrets.length === 0}
-				<div class="py-8 text-center font-mono text-xs text-muted-foreground">
+				<div class="py-8 text-center text-xs text-muted-foreground">
 					No secrets configured.
 				</div>
 			{:else}
@@ -192,7 +187,7 @@
 								<Table.Cell class="font-mono text-xs text-muted-foreground">
 									/run/deskix-secrets/{s.name}
 								</Table.Cell>
-								<Table.Cell class="font-mono text-xs text-muted-foreground">
+								<Table.Cell class="text-xs text-muted-foreground">
 									{formatTime(s.updated_at)}
 								</Table.Cell>
 								<Table.Cell class="text-right">
@@ -237,11 +232,11 @@
 								</Table.Cell>
 								<Table.Cell>
 									{#if localNames.has(s.name)}
-										<span class="border border-amber-500/40 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+										<span class="border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400">
 											overridden
 										</span>
 									{:else}
-										<span class="border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+										<span class="border px-1.5 py-0.5 text-[10px] text-muted-foreground">
 											group
 										</span>
 									{/if}

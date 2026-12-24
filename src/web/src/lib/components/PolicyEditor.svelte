@@ -230,18 +230,18 @@
 <div class="space-y-4">
 	<Card.Root class="shadow-none">
 		<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
-			<Card.Title class="text-sm">Apps & Flatpaks</Card.Title>
+			<Card.Title class="text-sm">Apps</Card.Title>
 			<Button variant="outline" size="xs" onclick={onOpenPackageSearch}>
 				+ Add
 			</Button>
 		</Card.Header>
 		<Card.Content class="space-y-4 pt-4">
 			<div class="space-y-2">
-				<div class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+				<div class="text-[11px] uppercase tracking-wider text-muted-foreground">
 					nixpkgs
 				</div>
 				{#if localApps.length === 0 && inheritedApps.length === 0}
-					<div class="font-mono text-xs text-muted-foreground">None</div>
+					<div class="text-xs text-muted-foreground">None</div>
 				{:else}
 					<div class="flex flex-wrap gap-1.5">
 						{#each inheritedApps as app (app)}
@@ -268,11 +268,11 @@
 			</div>
 
 			<div class="space-y-2 border-t pt-3">
-				<div class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+				<div class="text-[11px] uppercase tracking-wider text-muted-foreground">
 					flatpak
 				</div>
 				{#if localFlatpaks.length === 0 && inheritedFlatpaks.length === 0}
-					<div class="font-mono text-xs text-muted-foreground">None</div>
+					<div class="text-xs text-muted-foreground">None</div>
 				{:else}
 					<div class="flex flex-wrap gap-1.5">
 						{#each inheritedFlatpaks as app (app)}
@@ -302,16 +302,16 @@
 
 	<Card.Root class="shadow-none">
 		<Card.Header class="border-b pb-3">
-			<Card.Title class="text-sm">Network & Firewall</Card.Title>
+			<Card.Title class="text-sm">Network</Card.Title>
 		</Card.Header>
 		<Card.Content class="space-y-4 pt-4">
 			<div class="flex flex-wrap items-center justify-between gap-2">
-				<span class="font-mono text-xs text-muted-foreground">Firewall</span>
+				<span class="text-xs text-muted-foreground">Firewall</span>
 				<div class="flex items-center border">
 					{#if targetType === 'node'}
 						<button
 							type="button"
-							class="px-2.5 py-1 font-mono text-xs {fwEnable === undefined
+							class="px-2.5 py-1 text-xs {fwEnable === undefined
 								? 'bg-primary text-primary-foreground'
 								: 'text-muted-foreground hover:text-foreground'}"
 							onclick={() => setFirewallEnable(undefined)}
@@ -321,7 +321,7 @@
 					{/if}
 					<button
 						type="button"
-						class="px-2.5 py-1 font-mono text-xs {fwEnable === true
+						class="px-2.5 py-1 text-xs {fwEnable === true
 							? 'bg-primary text-primary-foreground'
 							: 'text-muted-foreground hover:text-foreground'}"
 						onclick={() => setFirewallEnable(true)}
@@ -330,7 +330,7 @@
 					</button>
 					<button
 						type="button"
-						class="px-2.5 py-1 font-mono text-xs {fwEnable === false
+						class="px-2.5 py-1 text-xs {fwEnable === false
 							? 'bg-primary text-primary-foreground'
 							: 'text-muted-foreground hover:text-foreground'}"
 						onclick={() => setFirewallEnable(false)}
@@ -341,14 +341,14 @@
 			</div>
 
 			{#if portError}
-				<div class="border border-destructive/40 px-2.5 py-1.5 font-mono text-xs text-destructive">
+				<div class="border border-destructive/40 px-2.5 py-1.5 text-xs text-destructive">
 					{portError}
 				</div>
 			{/if}
 
 			<div class="space-y-2">
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					<span class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+					<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
 						TCP Ports
 					</span>
 					<div class="flex items-center gap-1">
@@ -403,7 +403,7 @@
 
 			<div class="space-y-2 border-t pt-3">
 				<div class="flex flex-wrap items-center justify-between gap-2">
-					<span class="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+					<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
 						UDP Ports
 					</span>
 					<div class="flex items-center gap-1">
@@ -464,12 +464,12 @@
 		</Card.Header>
 		<Card.Content class="space-y-3 pt-4">
 			<div class="flex flex-wrap items-center justify-between gap-2">
-				<span class="font-mono text-xs text-muted-foreground">Enable OpenSSH</span>
+				<span class="text-xs text-muted-foreground">Enable OpenSSH</span>
 				<div class="flex items-center border">
 					{#if targetType === 'node'}
 						<button
 							type="button"
-							class="px-2.5 py-1 font-mono text-xs {sshEnable === undefined
+							class="px-2.5 py-1 text-xs {sshEnable === undefined
 								? 'bg-primary text-primary-foreground'
 								: 'text-muted-foreground hover:text-foreground'}"
 							onclick={() => setSshField('enable', undefined)}
@@ -479,7 +479,7 @@
 					{/if}
 					<button
 						type="button"
-						class="px-2.5 py-1 font-mono text-xs {sshEnable === true
+						class="px-2.5 py-1 text-xs {sshEnable === true
 							? 'bg-primary text-primary-foreground'
 							: 'text-muted-foreground hover:text-foreground'}"
 						onclick={() => setSshField('enable', true)}
@@ -488,7 +488,7 @@
 					</button>
 					<button
 						type="button"
-						class="px-2.5 py-1 font-mono text-xs {sshEnable === false
+						class="px-2.5 py-1 text-xs {sshEnable === false
 							? 'bg-primary text-primary-foreground'
 							: 'text-muted-foreground hover:text-foreground'}"
 						onclick={() => setSshField('enable', false)}
@@ -500,9 +500,9 @@
 
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<div class="flex items-center gap-2">
-					<span class="font-mono text-xs text-muted-foreground">Password Auth</span>
+					<span class="text-xs text-muted-foreground">Password Auth</span>
 					{#if sshPassAuth === true}
-						<span class="border border-amber-500/40 px-1.5 py-0 font-mono text-[10px] text-amber-400">
+						<span class="border border-amber-500/40 px-1.5 py-0 text-[10px] text-amber-400">
 							password auth enabled
 						</span>
 					{/if}
@@ -511,7 +511,7 @@
 					{#if targetType === 'node'}
 						<button
 							type="button"
-							class="px-2.5 py-1 font-mono text-xs {sshPassAuth === undefined
+							class="px-2.5 py-1 text-xs {sshPassAuth === undefined
 								? 'bg-primary text-primary-foreground'
 								: 'text-muted-foreground hover:text-foreground'}"
 							onclick={() => setSshField('passwordAuthentication', undefined)}
@@ -521,7 +521,7 @@
 					{/if}
 					<button
 						type="button"
-						class="px-2.5 py-1 font-mono text-xs {sshPassAuth === true
+						class="px-2.5 py-1 text-xs {sshPassAuth === true
 							? 'bg-primary text-primary-foreground'
 							: 'text-muted-foreground hover:text-foreground'}"
 						onclick={() => setSshField('passwordAuthentication', true)}
@@ -530,7 +530,7 @@
 					</button>
 					<button
 						type="button"
-						class="px-2.5 py-1 font-mono text-xs {sshPassAuth === false
+						class="px-2.5 py-1 text-xs {sshPassAuth === false
 							? 'bg-primary text-primary-foreground'
 							: 'text-muted-foreground hover:text-foreground'}"
 						onclick={() => setSshField('passwordAuthentication', false)}
@@ -548,7 +548,7 @@
 		</Card.Header>
 		<Card.Content class="grid gap-4 pt-4 sm:grid-cols-2">
 			<label class="space-y-1.5">
-				<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 					Hostname Override
 				</span>
 				<input
@@ -562,7 +562,7 @@
 
 			{#if targetType === 'group'}
 				<label class="space-y-1.5">
-					<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 						Nix Channel
 					</span>
 					<input
@@ -579,13 +579,13 @@
 				</label>
 			{:else}
 				<label class="space-y-1.5">
-					<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 						Group
 					</span>
 					<select
 						value={groupId}
 						onchange={(e) => onGroupChange?.((e.currentTarget as HTMLSelectElement).value)}
-						class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+						class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring"
 					>
 						{#each groups as g (g.id)}
 							<option value={g.id}>{g.name} ({g.id})</option>
@@ -595,7 +595,7 @@
 			{/if}
 
 			<div class="space-y-1.5">
-				<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 					GC Older Than
 				</span>
 				<div class="flex items-center gap-1.5">
@@ -621,7 +621,7 @@
 			</div>
 
 			<label class="space-y-1.5">
-				<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 					Boot Configuration Limit
 				</span>
 				<input
@@ -643,13 +643,13 @@
 		</Card.Header>
 		<Card.Content class="flex flex-wrap items-center gap-6 pt-4">
 			<label class="space-y-1.5">
-				<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 					Driver
 				</span>
 				<select
 					value={gpuDriver}
 					onchange={(e) => setGpuDriver((e.currentTarget as HTMLSelectElement).value)}
-					class="h-8 w-40 border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+					class="h-8 w-40 border bg-black px-2.5 text-xs outline-none focus:border-ring"
 				>
 					{#each driverOptions as opt (opt.value)}
 						<option value={opt.value}>{opt.label}</option>
@@ -657,7 +657,7 @@
 				</select>
 			</label>
 
-			<label class="mt-5 flex items-center gap-2 font-mono text-xs">
+			<label class="mt-5 flex items-center gap-2 text-xs">
 				<input
 					type="checkbox"
 					checked={gpuCuda}

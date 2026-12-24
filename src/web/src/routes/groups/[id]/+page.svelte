@@ -39,6 +39,24 @@
 	let saving = $state(false);
 	let errorMsg = $state<string | null>(null);
 	let noticeMsg = $state<string | null>(null);
+	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function clearNotice() {
+		if (noticeTimer) {
+			clearTimeout(noticeTimer);
+			noticeTimer = null;
+		}
+		noticeMsg = null;
+	}
+
+	function showNotice(msg: string) {
+		clearNotice();
+		noticeMsg = msg;
+		noticeTimer = setTimeout(() => {
+			noticeMsg = null;
+			noticeTimer = null;
+		}, 3000);
+	}
 
 	let showPkgSearch = $state(false);
 	let showDryRun = $state(false);
@@ -88,7 +106,7 @@
 		if (!groupId) return false;
 		saving = true;
 		errorMsg = null;
-		noticeMsg = null;
+		clearNotice();
 		try {
 			const cleaned = cleanPolicyForSave(draftPolicy);
 			await updateGroupPolicy(groupId, {
@@ -100,7 +118,7 @@
 			draftPolicy = clonePolicy(cleaned);
 			savedCustomNix = draftCustomNix;
 			savedChannel = draftChannel;
-			noticeMsg = 'Saved.';
+			showNotice('Saved');
 			return true;
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'save failed';
@@ -191,7 +209,10 @@
 
 	onMount(() => {
 		const timer = setInterval(() => void pollGroupStatus(), 3000);
-		return () => clearInterval(timer);
+		return () => {
+			clearInterval(timer);
+			if (noticeTimer) clearTimeout(noticeTimer);
+		};
 	});
 </script>
 
@@ -199,20 +220,20 @@
 
 <div class="space-y-5">
 	{#if loading}
-		<div class="py-12 text-center font-mono text-xs text-muted-foreground">Loading…</div>
+		<div class="py-12 text-center text-xs text-muted-foreground">Loading…</div>
 	{:else if !group}
-		<div class="border border-destructive/40 px-4 py-3 font-mono text-xs text-destructive">
+		<div class="border border-destructive/40 px-4 py-3 text-xs text-destructive">
 			{errorMsg ?? 'Group not found.'}
 		</div>
 	{:else}
 		<div class="flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
 			<div class="space-y-1">
-				<div class="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+				<div class="flex items-center gap-2 text-xs text-muted-foreground">
 					<a href="/groups" class="hover:text-foreground hover:underline">Groups</a>
 					<span>/</span>
 					<span class="text-foreground">{group.name}</span>
 					{#if isDirty}
-						<span class="border border-amber-500/40 px-1.5 py-0 font-mono text-[10px] text-amber-400">
+						<span class="border border-amber-500/40 px-1.5 py-0 text-[10px] text-amber-400">
 							unsaved
 						</span>
 					{/if}
@@ -242,23 +263,31 @@
 		</div>
 
 		{#if errorMsg}
-			<div class="border border-destructive/40 px-3 py-2 font-mono text-xs text-destructive">
+			<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
 				{errorMsg}
 			</div>
 		{/if}
 		{#if noticeMsg}
-			<div class="border border-emerald-500/40 px-3 py-2 font-mono text-xs text-emerald-500">
-				{noticeMsg}
+			<div class="flex items-center justify-between gap-3 border border-emerald-500/40 px-3 py-2 text-xs text-emerald-500">
+				<span>{noticeMsg}</span>
+				<button
+					type="button"
+					aria-label="Dismiss"
+					class="text-emerald-500/70 hover:text-emerald-400"
+					onclick={clearNotice}
+				>
+					×
+				</button>
 			</div>
 		{/if}
 
 		<div class="flex items-center gap-1 border-b">
 			{#each [
 				{ id: 'policy', label: 'Settings' },
-				{ id: 'nix', label: 'Nix' },
 				{ id: 'secrets', label: 'Secrets' },
 				{ id: 'generations', label: 'Generations' },
-				{ id: 'nodes', label: `Nodes (${groupNodes.length})` }
+				{ id: 'nodes', label: `Nodes (${groupNodes.length})` },
+				{ id: 'nix', label: 'Custom Nix' }
 			] as tab (tab.id)}
 				<button
 					type="button"
@@ -301,7 +330,7 @@
 			<Card.Root class="shadow-none">
 				<Card.Content class="p-0">
 					{#if groupNodes.length === 0}
-						<div class="py-10 text-center font-mono text-xs text-muted-foreground">
+						<div class="py-10 text-center text-xs text-muted-foreground">
 							No nodes assigned to this group.
 						</div>
 					{:else}
@@ -321,7 +350,7 @@
 											<a href="/nodes/{n.id}" class="hover:underline">{n.hostname}</a>
 										</Table.Cell>
 										<Table.Cell>
-											<span class="inline-flex items-center gap-1.5 font-mono text-xs">
+											<span class="inline-flex items-center gap-1.5 text-xs">
 												<span
 													class="h-1.5 w-1.5 rounded-full {n.status === 'online'
 														? 'bg-emerald-500'

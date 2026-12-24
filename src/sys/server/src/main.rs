@@ -1,3 +1,4 @@
+mod auth;
 mod builder;
 mod cache;
 mod keys;
@@ -81,6 +82,9 @@ async fn main() {
     .await
     .expect("failed to clean interrupted builds");
 
+    auth::prune_expired_sessions(&db).await;
+    auth::seed_admin_from_env(&db).await;
+
     let state = AppState::new(db, keys, data_dir, repo_dir, admin_cache_token);
 
     // Re-index existing ready/deployed closures into the binary cache map.
@@ -99,11 +103,10 @@ async fn main() {
         }
     }
 
-    let app = Router::new()
-        .route("/api/health", get(routes::health_handler))
+    let admin_routes = Router::new()
+        .route("/api/auth/logout-all", post(auth::logout_all))
+        .route("/api/auth/password", post(auth::change_password))
         .route("/api/keys", get(routes::get_keys))
-        .route("/api/bind", post(routes::create_bind))
-        .route("/api/bind/{id}", get(routes::poll_bind))
         .route("/api/bindings", get(routes::list_bindings))
         .route("/api/bindings/{id}/approve", post(routes::approve_binding))
         .route("/api/bindings/{id}/reject", post(routes::reject_binding))
@@ -123,11 +126,25 @@ async fn main() {
         .route("/api/secrets", get(routes::list_secrets).put(routes::set_secret))
         .route("/api/secrets/{id}", delete(routes::delete_secret))
         .route("/api/audit", get(routes::list_audit_logs))
+        .route("/ws/logs", get(ws::logs_ws_handler))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_admin,
+        ));
+
+    let app = Router::new()
+        .route("/api/health", get(routes::health_handler))
+        .route("/api/auth/status", get(auth::auth_status))
+        .route("/api/auth/setup", post(auth::setup_admin))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/bind", post(routes::create_bind))
+        .route("/api/bind/{id}", get(routes::poll_bind))
         .route("/cache/nix-cache-info", get(cache::nix_cache_info))
         .route("/cache/nar/{file}", get(cache::serve_nar))
         .route("/cache/{file}", get(cache::serve_narinfo))
         .route("/ws/node", get(ws::node_ws_handler))
-        .route("/ws/logs", get(ws::logs_ws_handler))
+        .merge(admin_routes)
         .fallback(static_handler)
         .with_state(state);
 

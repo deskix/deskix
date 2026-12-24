@@ -1,5 +1,6 @@
 import type {
 	AuditLogView,
+	AuthStatus,
 	DeployResult,
 	EvalDiffView,
 	GenerationView,
@@ -15,13 +16,22 @@ import type {
 	SigningKeysView
 } from './types.js';
 
+let unauthorizedHandler: (() => void) | null = null;
+
+export function onUnauthorized(cb: (() => void) | null): void {
+	unauthorizedHandler = cb;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const headers = new Headers(init?.headers);
 	if (init?.body && !headers.has('Content-Type')) {
 		headers.set('Content-Type', 'application/json');
 	}
-	const res = await fetch(path, { ...init, headers });
+	const res = await fetch(path, { ...init, headers, credentials: 'same-origin' });
 	if (!res.ok) {
+		if (res.status === 401 && !path.startsWith('/api/auth/')) {
+			unauthorizedHandler?.();
+		}
 		const payload = await res.json().catch(() => null);
 		const msg =
 			payload && typeof payload.error === 'string'
@@ -42,6 +52,42 @@ export function buildWsUrl(path: string): string {
 
 export function getHealth(): Promise<HealthStatus> {
 	return request<HealthStatus>('/api/health');
+}
+
+export function getAuthStatus(): Promise<AuthStatus> {
+	return request<AuthStatus>('/api/auth/status');
+}
+
+export function setupAdmin(username: string, password: string): Promise<AuthStatus> {
+	return request<AuthStatus>('/api/auth/setup', {
+		method: 'POST',
+		body: JSON.stringify({ username, password })
+	});
+}
+
+export function login(username: string, password: string): Promise<AuthStatus> {
+	return request<AuthStatus>('/api/auth/login', {
+		method: 'POST',
+		body: JSON.stringify({ username, password })
+	});
+}
+
+export function logout(): Promise<void> {
+	return request<void>('/api/auth/logout', { method: 'POST' });
+}
+
+export function logoutAll(): Promise<void> {
+	return request<void>('/api/auth/logout-all', { method: 'POST' });
+}
+
+export function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+	return request<void>('/api/auth/password', {
+		method: 'POST',
+		body: JSON.stringify({
+			current_password: currentPassword,
+			new_password: newPassword
+		})
+	});
 }
 
 export function getKeys(): Promise<SigningKeysView> {

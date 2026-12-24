@@ -66,7 +66,7 @@
 	</div>
 
 	{#if errorMsg}
-		<div class="border border-destructive/50 px-4 py-3 font-mono text-xs text-destructive">
+		<div class="border border-destructive/50 px-4 py-3 text-xs text-destructive">
 			{errorMsg}
 		</div>
 	{/if}
@@ -79,23 +79,23 @@
 			<Card.Content class="pt-4">
 				<form class="flex flex-wrap items-end gap-3" onsubmit={handleCreate}>
 					<label class="space-y-1">
-						<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+						<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 							Name
 						</span>
 						<input
 							type="text"
 							bind:value={newName}
 							placeholder="Engineering Laptops"
-							class="h-8 w-64 border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+							class="h-8 w-64 border bg-black px-2.5 text-xs outline-none focus:border-ring"
 						/>
 					</label>
 					<label class="space-y-1">
-						<span class="block font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
+						<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
 							Channel
 						</span>
 						<select
 							bind:value={newChannel}
-							class="h-8 border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+							class="h-8 border bg-black px-2.5 text-xs outline-none focus:border-ring"
 						>
 							<option value="nixos-26.05">nixos-26.05</option>
 							<option value="nixos-unstable">nixos-unstable</option>
@@ -112,7 +112,7 @@
 	<Card.Root class="shadow-none">
 		<Card.Content class="p-0">
 			{#if groups.length === 0}
-				<div class="py-10 text-center font-mono text-xs text-muted-foreground">
+				<div class="py-10 text-center text-xs text-muted-foreground">
 					No groups.
 				</div>
 			{:else}

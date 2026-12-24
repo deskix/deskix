@@ -46,7 +46,7 @@
 				<Card.Title class="font-mono text-xs text-muted-foreground">
 					group-custom.nix
 				</Card.Title>
-				<span class="border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+				<span class="border px-1.5 py-0.5 text-[10px] text-muted-foreground">
 					read-only
 				</span>
 			</Card.Header>
@@ -60,7 +60,7 @@
 		<Card.Root class="shadow-none">
 			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
 				<Card.Title class="font-mono text-sm">custom.nix</Card.Title>
-				<span class="font-mono text-[11px] text-muted-foreground">{customLines} lines</span>
+				<span class="text-[11px] text-muted-foreground">{customLines} lines</span>
 			</Card.Header>
 			<Card.Content class="p-0">
 				<textarea
@@ -81,7 +81,7 @@
 			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
 				<div class="flex items-center gap-3">
 					<Card.Title class="font-mono text-sm">hardware.nix</Card.Title>
-					<span class="font-mono text-[11px] text-muted-foreground">{hwLines} lines</span>
+					<span class="text-[11px] text-muted-foreground">{hwLines} lines</span>
 				</div>
 				<Button
 					variant="ghost"

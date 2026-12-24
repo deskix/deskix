@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { deployGeneration, rollbackNode } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -31,9 +32,31 @@
 	let busyId = $state<string | null>(null);
 	let errorMsg = $state<string | null>(null);
 	let noticeMsg = $state<string | null>(null);
+	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 	let expandedId = $state<string | null>(null);
 	let canaryGenId = $state<string | null>(null);
 	let canarySelection = $state<string[]>([]);
+
+	function clearNotice() {
+		if (noticeTimer) {
+			clearTimeout(noticeTimer);
+			noticeTimer = null;
+		}
+		noticeMsg = null;
+	}
+
+	function showNotice(msg: string) {
+		clearNotice();
+		noticeMsg = msg;
+		noticeTimer = setTimeout(() => {
+			noticeMsg = null;
+			noticeTimer = null;
+		}, 3000);
+	}
+
+	onDestroy(() => {
+		if (noticeTimer) clearTimeout(noticeTimer);
+	});
 
 	function isDeployable(gen: GenerationView): boolean {
 		return (
@@ -46,10 +69,10 @@
 	async function handleRollbackPrevious() {
 		busyId = '__prev__';
 		errorMsg = null;
-		noticeMsg = null;
+		clearNotice();
 		try {
 			const res = await rollbackNode(targetId);
-			noticeMsg = `Rollback queued (${res.notified_nodes} notified)`;
+			showNotice(`Rollback queued (${res.notified_nodes} notified)`);
 			await onRefresh();
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'rollback failed';
@@ -61,10 +84,10 @@
 	async function handleRollbackTo(gen: GenerationView) {
 		busyId = gen.id;
 		errorMsg = null;
-		noticeMsg = null;
+		clearNotice();
 		try {
 			const res = await rollbackNode(targetId, gen.id);
-			noticeMsg = `Rollback queued → ${shortGen(res.store_path)}`;
+			showNotice(`Rollback queued -> ${shortGen(res.store_path)}`);
 			await onRefresh();
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'rollback failed';
@@ -76,13 +99,14 @@
 	async function handleDeploy(gen: GenerationView, nodeIds?: string[]) {
 		busyId = gen.id;
 		errorMsg = null;
-		noticeMsg = null;
+		clearNotice();
 		try {
 			const res = await deployGeneration(gen.id, nodeIds);
-			noticeMsg =
+			showNotice(
 				nodeIds && nodeIds.length > 0
 					? `Canary deploy queued (${nodeIds.length} target, ${res.notified_nodes} online)`
-					: `Deploy queued (${res.notified_nodes} online)`;
+					: `Deploy queued (${res.notified_nodes} online)`
+			);
 			canaryGenId = null;
 			canarySelection = [];
 			await onRefresh();
@@ -114,13 +138,21 @@
 
 <div class="space-y-3">
 	{#if errorMsg}
-		<div class="border border-destructive/40 px-3 py-2 font-mono text-xs text-destructive">
+		<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
 			{errorMsg}
 		</div>
 	{/if}
 	{#if noticeMsg}
-		<div class="border border-emerald-500/40 px-3 py-2 font-mono text-xs text-emerald-500">
-			{noticeMsg}
+		<div class="flex items-center justify-between gap-3 border border-emerald-500/40 px-3 py-2 text-xs text-emerald-500">
+			<span>{noticeMsg}</span>
+			<button
+				type="button"
+				aria-label="Dismiss"
+				class="text-emerald-500/70 hover:text-emerald-400"
+				onclick={clearNotice}
+			>
+				×
+			</button>
 		</div>
 	{/if}
 
@@ -143,7 +175,7 @@
 		</Card.Header>
 		<Card.Content class="p-0">
 			{#if generations.length === 0}
-				<div class="py-10 text-center font-mono text-xs text-muted-foreground">
+				<div class="py-10 text-center text-xs text-muted-foreground">
 					No generations built yet.
 				</div>
 			{:else}
@@ -173,18 +205,18 @@
 								<Table.Cell>
 									<div class="flex flex-wrap items-center gap-1.5">
 										<span
-											class="border px-1.5 py-0.5 font-mono text-[10px] uppercase {statusColorClass(
+											class="border px-1.5 py-0.5 text-[10px] uppercase {statusColorClass(
 												gen.status
 											)}"
 										>
 											{formatLabel(gen.status)}
 										</span>
 										{#if isActive}
-											<span class="border border-emerald-500/40 px-1.5 py-0.5 font-mono text-[10px] text-emerald-500">
+											<span class="border border-emerald-500/40 px-1.5 py-0.5 text-[10px] text-emerald-500">
 												ACTIVE
 											</span>
 										{:else if isDesired}
-											<span class="border border-amber-500/40 px-1.5 py-0.5 font-mono text-[10px] text-amber-400">
+											<span class="border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400">
 												TARGET
 											</span>
 										{/if}
@@ -193,7 +225,7 @@
 
 								<Table.Cell class="text-xs">
 									<div class="font-medium">{gen.label || gen.id.slice(0, 8)}</div>
-									<div class="font-mono text-[11px] text-muted-foreground">
+									<div class="text-[11px] text-muted-foreground">
 										{gen.target_type}
 									</div>
 									{#if gen.error_message}
@@ -213,7 +245,7 @@
 									{/if}
 								</Table.Cell>
 
-								<Table.Cell class="font-mono text-[11px] text-muted-foreground" title={formatTime(gen.created_at)}>
+								<Table.Cell class="text-[11px] text-muted-foreground" title={formatTime(gen.created_at)}>
 									{formatRelative(gen.created_at)}
 								</Table.Cell>
 
@@ -270,7 +302,7 @@
 								<Table.Row class="bg-black">
 									<Table.Cell colspan={5} class="p-3">
 										<div class="space-y-2">
-											<div class="flex items-center justify-between font-mono text-[11px] text-muted-foreground">
+											<div class="flex items-center justify-between text-[11px] text-muted-foreground">
 												<span>Select canary nodes</span>
 												<Button
 													size="xs"
@@ -282,7 +314,7 @@
 											</div>
 											<div class="flex flex-wrap gap-2">
 												{#each groupNodes as n (n.id)}
-													<label class="flex cursor-pointer items-center gap-1.5 border bg-[#050505] px-2 py-1 font-mono text-xs">
+													<label class="flex cursor-pointer items-center gap-1.5 border bg-[#050505] px-2 py-1 text-xs">
 														<input
 															type="checkbox"
 															checked={canarySelection.includes(n.id)}
@@ -309,14 +341,14 @@
 								<Table.Row class="bg-black">
 									<Table.Cell colspan={5} class="space-y-3 p-3">
 										<div>
-											<div class="mb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+											<div class="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
 												Settings Snapshot
 											</div>
 											<pre class="max-h-52 overflow-auto border bg-[#050505] p-2.5 font-mono text-[11px] text-neutral-300">{gen.policy_snapshot}</pre>
 										</div>
 										{#if gen.custom_nix_snapshot}
 											<div>
-												<div class="mb-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+												<div class="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">
 													Nix Snapshot
 												</div>
 												<pre class="max-h-52 overflow-auto border bg-[#050505] p-2.5 font-mono text-[11px] text-neutral-300">{gen.custom_nix_snapshot}</pre>

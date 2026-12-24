@@ -394,3 +394,22 @@ pub struct SigningKeysView {
     pub org_signing_pub: String,
     pub cache_pub: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthStatusView {
+    pub setup_required: bool,
+    pub authenticated: bool,
+    pub username: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthCredentialsRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePasswordRequest {
+    pub current_password: String,
+    pub new_password: String,
+}

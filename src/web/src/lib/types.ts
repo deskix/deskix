@@ -147,6 +147,12 @@ export interface SigningKeysView {
 	cache_pub: string;
 }
 
+export interface AuthStatus {
+	setup_required: boolean;
+	authenticated: boolean;
+	username: string | null;
+}
+
 export interface LogChunk {
 	job_id: string;
 	stream: string;

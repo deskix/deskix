@@ -157,7 +157,7 @@
 						<h2 class="text-sm font-semibold">Logs</h2>
 						{#if gen}
 							<span
-								class="border px-1.5 py-0 font-mono text-[10px] uppercase {statusColorClass(
+								class="border px-1.5 py-0 text-[10px] uppercase {statusColorClass(
 									gen.status
 								)}"
 							>
@@ -189,7 +189,7 @@
 			</div>
 
 			{#if errorMsg}
-				<div class="border-b border-destructive/40 px-4 py-2 font-mono text-xs text-destructive">
+				<div class="border-b border-destructive/40 px-4 py-2 text-xs text-destructive">
 					{errorMsg}
 				</div>
 			{/if}

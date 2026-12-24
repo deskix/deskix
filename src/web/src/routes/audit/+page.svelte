@@ -99,7 +99,7 @@
 	</div>
 
 	{#if errorMsg}
-		<div class="border border-destructive/40 px-4 py-3 font-mono text-xs text-destructive">
+		<div class="border border-destructive/40 px-4 py-3 text-xs text-destructive">
 			{errorMsg}
 		</div>
 	{/if}
@@ -109,7 +109,7 @@
 			<Card.Header class="border-b pb-3">
 				<Card.Title class="text-sm">Signing Keys</Card.Title>
 			</Card.Header>
-			<Card.Content class="space-y-3 pt-4 font-mono text-xs">
+			<Card.Content class="space-y-3 pt-4 text-xs">
 				<div class="space-y-1">
 					<div class="flex items-center justify-between">
 						<span class="text-[11px] uppercase text-muted-foreground">Org Signing Key</span>
@@ -121,7 +121,7 @@
 							{copiedKey === 'org' ? 'Copied' : 'Copy'}
 						</Button>
 					</div>
-					<pre class="overflow-x-auto border bg-black px-3 py-2 text-neutral-300">{keys.org_signing_pub}</pre>
+					<pre class="overflow-x-auto border bg-black px-3 py-2 font-mono text-neutral-300">{keys.org_signing_pub}</pre>
 				</div>
 				<div class="space-y-1">
 					<div class="flex items-center justify-between">
@@ -134,7 +134,7 @@
 							{copiedKey === 'cache' ? 'Copied' : 'Copy'}
 						</Button>
 					</div>
-					<pre class="overflow-x-auto border bg-black px-3 py-2 text-neutral-300">{keys.cache_pub}</pre>
+					<pre class="overflow-x-auto border bg-black px-3 py-2 font-mono text-neutral-300">{keys.cache_pub}</pre>
 				</div>
 			</Card.Content>
 		</Card.Root>
@@ -145,7 +145,7 @@
 			{#each categories as cat (cat.id)}
 				<button
 					type="button"
-					class="border px-2.5 py-1 font-mono text-[11px] {category === cat.id
+					class="border px-2.5 py-1 text-[11px] {category === cat.id
 						? 'border-foreground bg-secondary text-foreground'
 						: 'border-transparent text-muted-foreground hover:text-foreground'}"
 					onclick={() => (category = cat.id)}
@@ -159,14 +159,14 @@
 			type="text"
 			bind:value={search}
 			placeholder="Filter actor, action, target…"
-			class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring sm:w-64"
+			class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring sm:w-64"
 		/>
 	</div>
 
 	<Card.Root class="shadow-none">
 		<Card.Content class="p-0">
 			{#if filtered.length === 0}
-				<div class="py-10 text-center font-mono text-xs text-muted-foreground">
+				<div class="py-10 text-center text-xs text-muted-foreground">
 					No audit entries.
 				</div>
 			{:else}
@@ -186,10 +186,10 @@
 								<Table.Cell class="whitespace-nowrap font-mono text-[11px] text-muted-foreground">
 									{formatTime(entry.created_at)}
 								</Table.Cell>
-								<Table.Cell class="font-mono text-xs text-muted-foreground">
+								<Table.Cell class="text-xs text-muted-foreground">
 									{entry.actor.length > 12 ? entry.actor.slice(0, 12) : entry.actor}
 								</Table.Cell>
-								<Table.Cell class="font-mono text-xs {actionColor(entry.action)}">
+								<Table.Cell class="text-xs {actionColor(entry.action)}">
 									{formatAuditAction(entry.action)}
 								</Table.Cell>
 								<Table.Cell class="max-w-xs truncate font-mono text-[11px] text-neutral-300" title={entry.target}>

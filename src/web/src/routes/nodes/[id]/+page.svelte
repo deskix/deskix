@@ -44,6 +44,24 @@
 	let rollingBack = $state(false);
 	let errorMsg = $state<string | null>(null);
 	let noticeMsg = $state<string | null>(null);
+	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function clearNotice() {
+		if (noticeTimer) {
+			clearTimeout(noticeTimer);
+			noticeTimer = null;
+		}
+		noticeMsg = null;
+	}
+
+	function showNotice(msg: string) {
+		clearNotice();
+		noticeMsg = msg;
+		noticeTimer = setTimeout(() => {
+			noticeMsg = null;
+			noticeTimer = null;
+		}, 3000);
+	}
 
 	let showPkgSearch = $state(false);
 	let showDryRun = $state(false);
@@ -145,7 +163,7 @@
 		if (!nodeId) return false;
 		saving = true;
 		errorMsg = null;
-		noticeMsg = null;
+		clearNotice();
 		try {
 			const cleaned = cleanPolicyForSave(draftPolicy);
 			await updateNodePolicy(nodeId, {
@@ -161,7 +179,7 @@
 			savedGroupId = draftGroupId;
 			if (node) node = { ...node, group_id: draftGroupId };
 			await refreshGenerations();
-			noticeMsg = 'Saved.';
+			showNotice('Saved');
 			return true;
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'save failed';
@@ -175,10 +193,10 @@
 		if (!nodeId) return;
 		rollingBack = true;
 		errorMsg = null;
-		noticeMsg = null;
+		clearNotice();
 		try {
 			const res = await rollbackNode(nodeId);
-			noticeMsg = `Rollback queued → ${shortGen(res.store_path)}`;
+			showNotice(`Rollback queued -> ${shortGen(res.store_path)}`);
 			await refreshGenerations();
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'rollback failed';
@@ -247,7 +265,10 @@
 
 	onMount(() => {
 		const timer = setInterval(() => void pollTelemetryOnly(), 3000);
-		return () => clearInterval(timer);
+		return () => {
+			clearInterval(timer);
+			if (noticeTimer) clearTimeout(noticeTimer);
+		};
 	});
 </script>
 
@@ -255,9 +276,9 @@
 
 <div class="space-y-5">
 	{#if loading}
-		<div class="py-12 text-center font-mono text-xs text-muted-foreground">Loading…</div>
+		<div class="py-12 text-center text-xs text-muted-foreground">Loading…</div>
 	{:else if !node}
-		<div class="border border-destructive/40 px-4 py-3 font-mono text-xs text-destructive">
+		<div class="border border-destructive/40 px-4 py-3 text-xs text-destructive">
 			{errorMsg ?? 'Node not found.'}
 		</div>
 	{:else}
@@ -266,7 +287,7 @@
 		<div class="space-y-3 border-b pb-4">
 			<div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 				<div class="space-y-1">
-					<div class="flex items-center gap-2 font-mono text-xs text-muted-foreground">
+					<div class="flex items-center gap-2 text-xs text-muted-foreground">
 						<a href="/" class="hover:text-foreground hover:underline">Fleet</a>
 						<span>/</span>
 						<span class="inline-flex items-center gap-1.5 text-foreground">
@@ -277,7 +298,7 @@
 							></span>
 							{node.hostname}
 							<span
-								class="font-mono text-[10px] {node.status === 'online'
+								class="text-[10px] {node.status === 'online'
 									? 'text-emerald-500'
 									: 'text-neutral-500'}"
 							>
@@ -285,7 +306,7 @@
 							</span>
 						</span>
 						{#if isDirty}
-							<span class="border border-amber-500/40 px-1.5 py-0 font-mono text-[10px] text-amber-400">
+							<span class="border border-amber-500/40 px-1.5 py-0 text-[10px] text-amber-400">
 								unsaved
 							</span>
 						{/if}
@@ -356,23 +377,31 @@
 		</div>
 
 		{#if errorMsg}
-			<div class="border border-destructive/40 px-3 py-2 font-mono text-xs text-destructive">
+			<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
 				{errorMsg}
 			</div>
 		{/if}
 		{#if noticeMsg}
-			<div class="border border-emerald-500/40 px-3 py-2 font-mono text-xs text-emerald-500">
-				{noticeMsg}
+			<div class="flex items-center justify-between gap-3 border border-emerald-500/40 px-3 py-2 text-xs text-emerald-500">
+				<span>{noticeMsg}</span>
+				<button
+					type="button"
+					aria-label="Dismiss"
+					class="text-emerald-500/70 hover:text-emerald-400"
+					onclick={clearNotice}
+				>
+					×
+				</button>
 			</div>
 		{/if}
 
 		<div class="flex items-center gap-1 border-b">
 			{#each [
 				{ id: 'policy', label: 'Settings' },
-				{ id: 'nix', label: 'Nix' },
 				{ id: 'secrets', label: 'Secrets' },
 				{ id: 'generations', label: 'Generations' },
-				{ id: 'hardware', label: 'Hardware' }
+				{ id: 'hardware', label: 'Hardware' },
+				{ id: 'nix', label: 'Custom Nix' }
 			] as tab (tab.id)}
 				<button
 					type="button"
@@ -425,26 +454,26 @@
 					<Card.Header class="border-b pb-3">
 						<Card.Title class="text-sm">Hardware Summary</Card.Title>
 					</Card.Header>
-					<Card.Content class="grid grid-cols-2 gap-x-6 gap-y-2 pt-4 font-mono text-xs sm:grid-cols-3">
+					<Card.Content class="grid grid-cols-2 gap-x-6 gap-y-2 pt-4 text-xs sm:grid-cols-3">
 						<div>
 							<div class="text-[10px] uppercase text-muted-foreground">Arch</div>
-							<div>{node.hardware.arch}</div>
+							<div class="font-mono">{node.hardware.arch}</div>
 						</div>
 						<div>
 							<div class="text-[10px] uppercase text-muted-foreground">CPU</div>
-							<div>{node.hardware.cpu_model || '-'} ({node.hardware.cpu_cores}c)</div>
+							<div class="font-mono">{node.hardware.cpu_model || '-'} ({node.hardware.cpu_cores}c)</div>
 						</div>
 						<div>
 							<div class="text-[10px] uppercase text-muted-foreground">Memory</div>
-							<div>{node.hardware.total_ram_mb} MB</div>
+							<div class="font-mono">{node.hardware.total_ram_mb} MB</div>
 						</div>
 						<div>
 							<div class="text-[10px] uppercase text-muted-foreground">OS</div>
-							<div>{node.hardware.os_version}</div>
+							<div class="font-mono">{node.hardware.os_version}</div>
 						</div>
 						<div class="col-span-2">
 							<div class="text-[10px] uppercase text-muted-foreground">Ed25519 Public Key</div>
-							<div class="break-all text-neutral-300">{node.public_key}</div>
+							<div class="break-all font-mono text-neutral-300">{node.public_key}</div>
 						</div>
 					</Card.Content>
 				</Card.Root>

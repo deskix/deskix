@@ -20,7 +20,6 @@ struct Cli {
 enum Commands {
     /// Bind this NixOS machine to a Deskix control plane
     Bind {
-        #[arg(long)]
         server: String,
         #[arg(long, default_value = "/var/lib/deskix")]
         data_dir: PathBuf,
@@ -54,5 +53,38 @@ async fn main() {
     if let Err(err) = res {
         error!("{err}");
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_positional_bind_server() {
+        let cli = Cli::try_parse_from(["dnode", "bind", "http://10.0.2.2:8080"]).unwrap();
+        match cli.command {
+            Commands::Bind { server, data_dir } => {
+                assert_eq!(server, "http://10.0.2.2:8080");
+                assert_eq!(data_dir, PathBuf::from("/var/lib/deskix"));
+            }
+            _ => panic!("expected bind command"),
+        }
+
+        let cli = Cli::try_parse_from([
+            "dnode",
+            "bind",
+            "http://10.0.2.2:8080",
+            "--data-dir",
+            "/tmp/x",
+        ])
+        .unwrap();
+        match cli.command {
+            Commands::Bind { server, data_dir } => {
+                assert_eq!(server, "http://10.0.2.2:8080");
+                assert_eq!(data_dir, PathBuf::from("/tmp/x"));
+            }
+            _ => panic!("expected bind command"),
+        }
     }
 }

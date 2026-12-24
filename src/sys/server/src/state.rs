@@ -24,6 +24,7 @@ pub struct AppState {
     pub nix_search_aliases: Arc<RwLock<HashMap<String, String>>>,
     pub pkg_search_cache: Arc<RwLock<HashMap<String, Vec<PackageSearchItem>>>>,
     pub nixpkgs_ref: Arc<OnceCell<String>>,
+    pub login_failures: Arc<RwLock<HashMap<String, Vec<i64>>>>,
 }
 
 impl AppState {
@@ -37,7 +38,7 @@ impl AppState {
         let (log_tx, _) = broadcast::channel(256);
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(6))
-            .user_agent("deskix/0.1")
+            .user_agent(concat!("deskix/", env!("CARGO_PKG_VERSION")))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -53,6 +54,7 @@ impl AppState {
             nix_search_aliases: Arc::new(RwLock::new(HashMap::new())),
             pkg_search_cache: Arc::new(RwLock::new(HashMap::new())),
             nixpkgs_ref: Arc::new(OnceCell::new()),
+            login_failures: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
