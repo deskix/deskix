@@ -88,6 +88,7 @@
         inherit deskix-node;
         hostName = "ws-1";
         memorySize = 1280;
+        cores = 2;
         autoBindUrl = "http://10.0.2.2:8080";
       };
 
@@ -95,6 +96,7 @@
         inherit deskix-node;
         hostName = "ws-2";
         memorySize = 1280;
+        cores = 2;
         autoBindUrl = "http://10.0.2.2:8080";
       };
     in
@@ -109,14 +111,14 @@
           { pkgs, lib, ... }:
           {
             imports = [ ./src/nix/module.nix ];
-            services.deskix.node.package = lib.mkDefault self.packages.${pkgs.system}.deskix-node;
+            services.deskix.node.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.deskix-node;
           };
 
         server =
           { pkgs, lib, ... }:
           {
             imports = [ ./src/nix/server.nix ];
-            services.deskix.server.package = lib.mkDefault self.packages.${pkgs.system}.deskix;
+            services.deskix.server.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.deskix;
             services.deskix.server.repoDir = lib.mkDefault self;
           };
 

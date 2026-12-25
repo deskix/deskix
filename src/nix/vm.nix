@@ -2,7 +2,8 @@
   nixpkgs,
   deskix-node ? null,
   hostName ? "nixvm",
-  memorySize ? 1536,
+  memorySize ? 4096,
+  cores ? 6,
   diskSize ? 8192,
   autoBindUrl ? null,
 }:
@@ -17,7 +18,7 @@ let
       boot.loader.grub.enable = false;
       virtualisation = {
         memorySize = ${toString memorySize};
-        cores = 2;
+        cores = ${toString cores};
         graphics = false;
         diskSize = ${toString diskSize};
         writableStore = true;
@@ -60,8 +61,7 @@ in
           boot.loader.grub.enable = false;
 
           virtualisation = {
-            inherit memorySize diskSize;
-            cores = 2;
+            inherit memorySize cores diskSize;
             graphics = false;
             writableStore = true;
             writableStoreUseTmpfs = false;
@@ -77,7 +77,7 @@ in
       {
         virtualisation.vmVariant.system.activationScripts.nixvmHardware = {
           text = ''
-            if [ ! -e /etc/nixos/hardware-configuration.nix ]; then
+            if [ ! -e /etc/nixos/hardware-configuration.nix ] || grep -q 'memorySize = 1536;' /etc/nixos/hardware-configuration.nix; then
               mkdir -p /etc/nixos
               cat <<'EOF' > /etc/nixos/hardware-configuration.nix
             ${cleanHardwareConfig}EOF
@@ -95,7 +95,7 @@ in
             boot.loader.grub.enable = false;
             virtualisation = {
               memorySize = ${toString memorySize};
-              cores = 2;
+              cores = ${toString cores};
               graphics = false;
               diskSize = ${toString diskSize};
               writableStore = true;
