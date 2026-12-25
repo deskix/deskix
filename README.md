@@ -6,6 +6,38 @@ Deskix lets you manage Linux laptops, desktops, and VMs from a single self-hoste
 
 Current version: `v0.3.0` (early release, under active development).
 
+## Quickstart
+
+Requires Nix with flakes enabled.
+
+**Server (control plane):**
+
+```sh
+nix run github:deskix/deskix -- serve
+```
+
+Open `http://localhost:8080` and create an admin account.
+
+**Node (managed NixOS machine):**
+
+```sh
+# Bind this machine and approve the 6-digit code in the web UI
+sudo nix run github:deskix/deskix#deskix-node -- bind http://<server-ip>:8080
+
+# Start streaming telemetry and applying deployments
+sudo nix run github:deskix/deskix#deskix-node -- service
+```
+
+For non-root testing on the same machine, pass `--data-dir /tmp/deskix-test` to both commands. For persistent systemd management, see [NixOS modules](#nixos-modules).
+
+**1-command virtual fleet sandbox (server + 2 VMs):**
+
+```sh
+nix run github:deskix/deskix#sandbox
+```
+
+Open `http://localhost:8080`, sign in with `admin` / `deskix-demo`, and approve `ws-1` and `ws-2`. Pass `-- --reset` to wipe `.deskix-sandbox/` and start fresh.
+
 ## What it does
 
 - **Zero-password node binding.** Run `deskix bind <server-url>` on a NixOS machine. It generates an Ed25519 keypair, prints a 6-digit code, and waits for you to approve it on the Fleet page. After that, the node connects outbound over WebSocket and sends live CPU, memory, disk, uptime, and generation telemetry.
@@ -29,7 +61,7 @@ Internally, `flake.nix` provides two builds of the same `deskix` binary:
 
 Policies are stored as structured JSON (`deskix-policy.json`) and read natively by `src/nix/module.nix`. Each node combines the base `services.deskix.node` module, the merged `Org -> Group -> Node` JSON policy, its own `hardware.nix` (auto-captured on bind), and optional `org-custom.nix` / `group-custom.nix` / `custom.nix` overrides.
 
-## Try it locally
+## Local development & VMs
 
 You need Nix with flakes enabled.
 
