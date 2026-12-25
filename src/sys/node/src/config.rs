@@ -127,7 +127,7 @@ pub fn load_node_config(data_dir: &Path) -> Result<NodeConfig, String> {
     let cfg_path = data_dir.join("node.json");
     let raw = fs::read_to_string(&cfg_path).map_err(|e| {
         format!(
-            "failed to read {}: {e} (did you run `dnode bind` first?)",
+            "failed to read {}: {e} (did you run `deskix bind` first?)",
             cfg_path.display()
         )
     })?;

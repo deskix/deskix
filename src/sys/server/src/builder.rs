@@ -520,7 +520,7 @@ let
       deskix.inputs.nixpkgs
     else
       builtins.getFlake ("github:NixOS/nixpkgs/" + channel);
-  dnode = deskix.packages.${system}.dnode;
+  deskixNode = deskix.packages.${system}.deskix-node;
   sys = nixpkgs.lib.nixosSystem {
     inherit system;
     modules = [
@@ -531,9 +531,9 @@ let
       ./custom.nix
       {
         system.stateVersion = nixpkgs.lib.mkDefault "26.05";
-        services.deskix = {
+        services.deskix.node = {
           enable = true;
-          package = dnode;
+          package = deskixNode;
           policyFile = ./deskix-policy.json;
         };
       }

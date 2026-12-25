@@ -5,8 +5,17 @@ use std::path::Path;
 use std::time::Duration;
 use tracing::{error, info};
 
+pub fn normalize_server_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    }
+}
+
 pub async fn run_bind(server: &str, data_dir: &Path) -> Result<(), String> {
-    let server_url = server.trim_end_matches('/').to_string();
+    let server_url = normalize_server_url(server);
 
     if data_dir.join("node.json").exists() {
         return Err(format!(
@@ -98,7 +107,7 @@ pub async fn run_bind(server: &str, data_dir: &Path) -> Result<(), String> {
                     println!("Node bound! Started deskix-node.service.");
                 } else {
                     println!(
-                        "Node bound! Run `dnode service --data-dir {}` to start streaming.",
+                        "Node bound! Run `deskix service --data-dir {}` to start streaming.",
                         data_dir.display()
                     );
                 }
@@ -127,4 +136,25 @@ fn try_start_systemd_service() -> bool {
         .stderr(std::process::Stdio::null())
         .status()
         .is_ok_and(|s| s.success())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_server_url() {
+        assert_eq!(
+            normalize_server_url("10.0.2.2:8080"),
+            "http://10.0.2.2:8080"
+        );
+        assert_eq!(
+            normalize_server_url("http://10.0.2.2:8080/"),
+            "http://10.0.2.2:8080"
+        );
+        assert_eq!(
+            normalize_server_url("https://deskix.example.com///"),
+            "https://deskix.example.com"
+        );
+    }
 }

@@ -20,36 +20,65 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
 };
 use state::AppState;
-use std::{net::SocketAddr, path::PathBuf};
+use std::{
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 use tracing::{info, warn};
 
 #[derive(Embed)]
 #[folder = "../../web/build/"]
 struct WebAssets;
 
-#[tokio::main]
-async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "dserver=info,tower_http=info".into()),
-        )
-        .init();
+pub struct ServerConfig {
+    pub db_path: String,
+    pub data_dir: PathBuf,
+    pub repo_dir: PathBuf,
+    pub listen_addr: SocketAddr,
+    pub admin_cache_token: Option<String>,
+}
 
-    let db_path = std::env::var("DESKIX_DB").unwrap_or_else(|_| "deskix.db".to_string());
-    let data_dir =
-        PathBuf::from(std::env::var("DESKIX_DATA_DIR").unwrap_or_else(|_| "deskix-data".into()));
-    let repo_dir = PathBuf::from(std::env::var("DESKIX_REPO_DIR").unwrap_or_else(|_| ".".into()));
-    let admin_cache_token = std::env::var("DESKIX_CACHE_TOKEN").ok();
-    let listen_addr: SocketAddr = std::env::var("DESKIX_LISTEN")
-        .unwrap_or_else(|_| "0.0.0.0:8080".to_string())
-        .parse()
-        .expect("invalid DESKIX_LISTEN address");
+impl ServerConfig {
+    pub fn from_env() -> Result<Self, String> {
+        let db_path = std::env::var("DESKIX_DB").unwrap_or_else(|_| "deskix.db".to_string());
+        let data_dir = PathBuf::from(
+            std::env::var("DESKIX_DATA_DIR").unwrap_or_else(|_| "deskix-data".into()),
+        );
+        let repo_dir =
+            PathBuf::from(std::env::var("DESKIX_REPO_DIR").unwrap_or_else(|_| ".".into()));
+        let admin_cache_token = std::env::var("DESKIX_CACHE_TOKEN").ok();
+        let listen_raw =
+            std::env::var("DESKIX_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
+        let listen_addr: SocketAddr = listen_raw
+            .parse()
+            .map_err(|e| format!("invalid DESKIX_LISTEN address '{listen_raw}': {e}"))?;
 
-    let keys = ServerKeys::load_or_create(&data_dir).expect("failed to load/create server keys");
+        Ok(Self {
+            db_path,
+            data_dir,
+            repo_dir,
+            listen_addr,
+            admin_cache_token,
+        })
+    }
+}
+
+pub async fn run_server(cfg: ServerConfig) -> Result<(), String> {
+    if cfg.db_path != ":memory:"
+        && !cfg.db_path.starts_with("sqlite:")
+        && let Some(parent) = Path::new(&cfg.db_path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create db directory {}: {e}", parent.display()))?;
+    }
+
+    let keys = ServerKeys::load_or_create(&cfg.data_dir)
+        .map_err(|e| format!("failed to load/create server keys: {e}"))?;
 
     let connect_opts = SqliteConnectOptions::new()
-        .filename(&db_path)
+        .filename(&cfg.db_path)
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal);
@@ -58,18 +87,18 @@ async fn main() {
         .max_connections(5)
         .connect_with(connect_opts)
         .await
-        .expect("failed to connect to sqlite");
+        .map_err(|e| format!("failed to connect to sqlite: {e}"))?;
 
     sqlx::migrate!("./migrations")
         .run(&db)
         .await
-        .expect("failed to run database migrations");
+        .map_err(|e| format!("failed to run database migrations: {e}"))?;
 
     // Clean stale online flags if the server restarted
     sqlx::query("UPDATE nodes SET status = 'offline'")
         .execute(&db)
         .await
-        .expect("failed to reset node online statuses");
+        .map_err(|e| format!("failed to reset node online statuses: {e}"))?;
 
     // Mark any in-flight builds interrupted by restart as failed
     sqlx::query(
@@ -80,12 +109,18 @@ async fn main() {
     .bind(state::unix_now())
     .execute(&db)
     .await
-    .expect("failed to clean interrupted builds");
+    .map_err(|e| format!("failed to clean interrupted builds: {e}"))?;
 
     auth::prune_expired_sessions(&db).await;
     auth::seed_admin_from_env(&db).await;
 
-    let state = AppState::new(db, keys, data_dir, repo_dir, admin_cache_token);
+    let state = AppState::new(
+        db,
+        keys,
+        cfg.data_dir,
+        cfg.repo_dir,
+        cfg.admin_cache_token,
+    );
 
     // Re-index existing ready/deployed closures into the binary cache map.
     if let Ok(rows) = sqlx::query(
@@ -151,14 +186,14 @@ async fn main() {
         .fallback(static_handler)
         .with_state(state);
 
-    info!(%db_path, "dserver listening on http://{listen_addr}");
+    info!(db_path = %cfg.db_path, "deskix server listening on http://{}", cfg.listen_addr);
 
-    let listener = tokio::net::TcpListener::bind(listen_addr)
+    let listener = tokio::net::TcpListener::bind(cfg.listen_addr)
         .await
-        .expect("failed to bind TCP listener");
+        .map_err(|e| format!("failed to bind TCP listener {}: {e}", cfg.listen_addr))?;
     axum::serve(listener, app)
         .await
-        .expect("server error");
+        .map_err(|e| format!("server error: {e}"))
 }
 
 async fn static_handler(uri: Uri) -> Response {

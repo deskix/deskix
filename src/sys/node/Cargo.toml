@@ -5,11 +5,16 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "dnode"
+name = "deskix"
 path = "src/main.rs"
+
+[features]
+default = ["server"]
+server = ["dep:deskix-server"]
 
 [dependencies]
 deskix-lib = { path = "../lib" }
+deskix-server = { path = "../server", optional = true }
 clap = { version = "4", features = ["derive"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }

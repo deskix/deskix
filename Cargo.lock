@@ -447,6 +447,7 @@ version = "0.3.0"
 dependencies = [
  "clap",
  "deskix-lib",
+ "deskix-server",
  "futures-util",
  "reqwest",
  "serde",

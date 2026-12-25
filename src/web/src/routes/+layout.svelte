@@ -393,11 +393,11 @@
 							1. Run on the target NixOS machine:
 						</div>
 						<div class="flex items-center gap-2">
-							<pre class="min-w-0 flex-1 overflow-x-auto border bg-black px-3 py-2 font-mono text-xs">dnode bind {hostOrigin}</pre>
+							<pre class="min-w-0 flex-1 overflow-x-auto border bg-black px-3 py-2 font-mono text-xs">deskix bind {hostOrigin}</pre>
 							<Button
 								variant="outline"
 								size="xs"
-								onclick={() => copyBindCmd(`dnode bind ${hostOrigin}`, 'main')}
+								onclick={() => copyBindCmd(`deskix bind ${hostOrigin}`, 'main')}
 							>
 								{copied === 'main' ? 'Copied' : 'Copy'}
 							</Button>
@@ -409,11 +409,11 @@
 					</div>
 
 					<div class="flex items-center justify-between gap-2 border-t pt-3 text-[11px] text-muted-foreground">
-						<span>QEMU VM: <code class="font-mono text-neutral-300">dnode bind http://10.0.2.2:8080</code></span>
+						<span>QEMU VM: <code class="font-mono text-neutral-300">deskix bind http://10.0.2.2:8080</code></span>
 						<Button
 							variant="ghost"
 							size="xs"
-							onclick={() => copyBindCmd('dnode bind http://10.0.2.2:8080', 'qemu')}
+							onclick={() => copyBindCmd('deskix bind http://10.0.2.2:8080', 'qemu')}
 						>
 							{copied === 'qemu' ? 'Copied' : 'Copy'}
 						</Button>

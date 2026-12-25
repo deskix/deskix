@@ -9,3 +9,4 @@
 .env
 AGENTS.md
 deskix-data/
+.deskix-sandbox/

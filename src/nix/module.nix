@@ -5,7 +5,7 @@
   ...
 }:
 let
-  cfg = config.services.deskix;
+  cfg = config.services.deskix.node;
 
   policy =
     if cfg.policyFile != null then
@@ -35,12 +35,12 @@ let
   ssh = if hasSsh then policy.ssh else { };
 in
 {
-  options.services.deskix = {
+  options.services.deskix.node = {
     enable = lib.mkEnableOption "Deskix managed node service";
 
     package = lib.mkOption {
       type = lib.types.package;
-      description = "The deskix-node (dnode) package.";
+      description = "The deskix package (node build).";
     };
 
     dataDir = lib.mkOption {
@@ -76,7 +76,7 @@ in
       );
     };
 
-    # Always retain dnode in systemPackages alongside policy-declared apps.
+    # Always retain deskix in systemPackages alongside policy-declared apps.
     environment.systemPackages = [ cfg.package ] ++ map resolvePackage (policy.apps or [ ]);
 
     nix.gc = {
@@ -110,7 +110,7 @@ in
       ];
       unitConfig.ConditionPathExists = "${cfg.dataDir}/node.json";
       serviceConfig = {
-        ExecStart = "${cfg.package}/bin/dnode service --data-dir ${cfg.dataDir}";
+        ExecStart = "${cfg.package}/bin/deskix service --data-dir ${cfg.dataDir}";
         KillMode = "process";
         Restart = "always";
         RestartSec = "5s";
