@@ -6,11 +6,21 @@ Deskix lets you manage Linux laptops, desktops, and VMs from a single self-hoste
 
 Current version: `v0.3.0` (early release, under active development).
 
-## Quickstart
+## Try it out
 
 Requires Nix with flakes enabled.
 
-**Server (control plane):**
+### 1. 1-command virtual fleet sandbox (server + 2 VMs)
+
+Starts an isolated `deskix serve` instance plus two headless NixOS QEMU nodes (`ws-1` and `ws-2`) that automatically request binding:
+
+```sh
+nix run github:deskix/deskix#sandbox
+```
+
+Open `http://localhost:8080`, sign in with `admin` / `deskix-demo`, and approve `ws-1` and `ws-2` on the Fleet page. State lives in `.deskix-sandbox/`. Pass `-- --reset` to wipe the sandbox and start fresh, or press `Ctrl+C` to stop the server and both VMs cleanly.
+
+### 2. Run the server standalone
 
 ```sh
 nix run github:deskix/deskix -- serve
@@ -18,25 +28,57 @@ nix run github:deskix/deskix -- serve
 
 Open `http://localhost:8080` and create an admin account.
 
-**Node (managed NixOS machine):**
+### 3. Boot a clean-slate NixOS VM and bind it
+
+Starts a headless NixOS VM with flakes enabled and no Deskix preinstalled (seeded with `/etc/nixos/hardware-configuration.nix`):
 
 ```sh
-# Bind this machine and approve the 6-digit code in the web UI
-sudo nix run github:deskix/deskix#deskix-node -- bind http://<server-ip>:8080
-
-# Start streaming telemetry and applying deployments
-sudo nix run github:deskix/deskix#deskix-node -- service
+nix run github:deskix/deskix#nixvm
+# or wipe disk first:
+nix run github:deskix/deskix#nixvm -- --reset
 ```
 
-For non-root testing on the same machine, pass `--data-dir /tmp/deskix-test` to both commands. For persistent systemd management, see [NixOS modules](#nixos-modules).
+Inside `nixvm`, bind it to your host server (`10.0.2.2` is the host gateway from QEMU) either directly with the CLI or declaratively with the NixOS module.
 
-**1-command virtual fleet sandbox (server + 2 VMs):**
+**Option A: direct CLI**
 
 ```sh
-nix run github:deskix/deskix#sandbox
+nix run github:deskix/deskix#deskix-node -- bind http://10.0.2.2:8080
+# Approve the 6-digit code in http://localhost:8080, then:
+nix run github:deskix/deskix#deskix-node -- service
 ```
 
-Open `http://localhost:8080`, sign in with `admin` / `deskix-demo`, and approve `ws-1` and `ws-2`. Pass `-- --reset` to wipe `.deskix-sandbox/` and start fresh.
+**Option B: declarative NixOS flake**
+
+```sh
+cat <<'EOF' > /etc/nixos/flake.nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    deskix.url = "github:deskix/deskix";
+  };
+
+  outputs = { self, nixpkgs, deskix }: {
+    nixosConfigurations.nixvm = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./hardware-configuration.nix
+        deskix.nixosModules.default
+        {
+          networking.hostName = "nixvm";
+          services.deskix.node.enable = true;
+        }
+      ];
+    };
+  };
+}
+EOF
+
+nixos-rebuild test --flake /etc/nixos#nixvm
+deskix bind http://10.0.2.2:8080
+```
+
+Approve the 6-digit code in `http://localhost:8080`. `deskix-node.service` starts automatically and reports live telemetry. Exit QEMU with `Ctrl+A` then `X`, or run `poweroff` in the guest.
 
 ## What it does
 
@@ -61,45 +103,7 @@ Internally, `flake.nix` provides two builds of the same `deskix` binary:
 
 Policies are stored as structured JSON (`deskix-policy.json`) and read natively by `src/nix/module.nix`. Each node combines the base `services.deskix.node` module, the merged `Org -> Group -> Node` JSON policy, its own `hardware.nix` (auto-captured on bind), and optional `org-custom.nix` / `group-custom.nix` / `custom.nix` overrides.
 
-## Local development & VMs
-
-You need Nix with flakes enabled.
-
-### 1-command virtual fleet sandbox (recommended)
-
-Starts an isolated `deskix serve` instance plus two headless NixOS QEMU nodes (`ws-1` and `ws-2`) that automatically request binding:
-
-```sh
-nix run .#sandbox
-```
-
-Open `http://localhost:8080`, sign in with `admin` / `deskix-demo`, and approve `ws-1` and `ws-2` on the Fleet page. State lives in `.deskix-sandbox/`. Pass `-- --reset` to wipe the sandbox and start fresh, or press `Ctrl+C` to stop the server and both VMs cleanly.
-
-### Run the server standalone
-
-```sh
-nix run . -- serve
-```
-
-### Run the clean-slate NixOS VM
-
-Starts a headless NixOS VM with flakes enabled and no Deskix preinstalled (seeded with `/etc/nixos/hardware-configuration.nix`) so you can test `nix run` or `nixosModules.default` from scratch:
-
-```sh
-nix run .#nixvm
-# or wipe disk first:
-nix run .#nixvm -- --reset
-```
-
-Inside the VM shell, you can install Deskix declaratively via `deskix.nixosModules.default` or run it directly:
-
-```sh
-nix run github:deskix/deskix#deskix-node -- bind http://10.0.2.2:8080
-```
-
-Exit QEMU with `Ctrl+A` then `X`, or run `poweroff` in the guest.
-
-### Develop from source
+## Develop from source
 
 ```sh
 nix develop -c fish
