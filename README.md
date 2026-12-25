@@ -2,7 +2,7 @@
 
 Open-source fleet management for NixOS workstations and endpoints.
 
-Manage Linux laptops, desktops, and VMs from one web interface.
+Total control over Linux laptops, desktops, and VMs from one web interface.
 
 Current version: `v0.3.0` (early release, under active development).
 
