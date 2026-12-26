@@ -42,38 +42,38 @@
 	}
 </script>
 
-<div class="space-y-4 p-5">
+<div class="divide-y divide-[#22262d]">
 	{#if inheritedOrgCustomNix && inheritedOrgCustomNix.trim().length > 0}
-		<section class="overflow-hidden rounded-[4px] border border-[#2c4673] bg-[#141923]">
-			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
-				<span class="font-mono text-xs font-medium text-[#9eb5d9]">org-custom.nix</span>
-				<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2c4673] bg-[#0e192b] px-2 py-0.5 text-[10px] text-[#9eb5d9]">
-					<span class="h-1.5 w-1.5 rounded-full bg-[#5277c3]"></span>
+		<section>
+			<div class="flex items-center justify-between border-b border-[#22262d] bg-[#101215] px-5 py-2">
+				<span class="font-mono text-xs font-medium text-[#9ab6dc]">org-custom.nix</span>
+				<span class="inline-flex items-center gap-1.5 rounded-[2px] border border-[#253c5e] bg-[#0e1724] px-2 py-0.5 text-[10px] text-[#9ab6dc]">
+					<span class="h-1.5 w-1.5 rounded-full bg-[#4f80d8]"></span>
 					Org read-only
 				</span>
 			</div>
-			<pre class="max-h-52 overflow-auto bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#8392a5]">{inheritedOrgCustomNix}</pre>
+			<pre class="max-h-52 overflow-auto bg-[#060708] p-5 font-mono text-xs leading-relaxed text-[#7d8794]">{inheritedOrgCustomNix}</pre>
 		</section>
 	{/if}
 
 	{#if inheritedCustomNix && inheritedCustomNix.trim().length > 0}
-		<section class="overflow-hidden rounded-[4px] border border-[#2a4a73] bg-[#141923]">
-			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
+		<section>
+			<div class="flex items-center justify-between border-b border-[#22262d] bg-[#101215] px-5 py-2">
 				<span class="font-mono text-xs font-medium text-[#8fc4e8]">group-custom.nix</span>
-				<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2a4a73] bg-[#0f1f33] px-2 py-0.5 text-[10px] text-[#8fc4e8]">
+				<span class="inline-flex items-center gap-1.5 rounded-[2px] border border-[#26466d] bg-[#101b29] px-2 py-0.5 text-[10px] text-[#8fc4e8]">
 					<span class="h-1.5 w-1.5 rounded-full bg-[#7ebae4]"></span>
 					Group read-only
 				</span>
 			</div>
-			<pre class="max-h-52 overflow-auto bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#8392a5]">{inheritedCustomNix}</pre>
+			<pre class="max-h-52 overflow-auto bg-[#060708] p-5 font-mono text-xs leading-relaxed text-[#7d8794]">{inheritedCustomNix}</pre>
 		</section>
 	{/if}
 
 	{#if onCustomNixChange !== undefined && customNix !== undefined}
-		<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
-			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
-				<span class="font-mono text-xs font-medium text-[#eaf0f6]">{customTitle}</span>
-				<span class="font-mono text-[11px] text-[#8392a5]">{customLines} lines</span>
+		<section>
+			<div class="flex items-center justify-between border-b border-[#22262d] bg-[#101215] px-5 py-2">
+				<span class="font-mono text-xs font-medium text-[#edf1f5]">{customTitle}</span>
+				<span class="font-mono text-[11px] text-[#7d8794]">{customLines} lines</span>
 			</div>
 			<textarea
 				value={customNix}
@@ -82,17 +82,17 @@
 				spellcheck="false"
 				rows="16"
 				placeholder={PLACEHOLDER_CUSTOM}
-				class="block w-full resize-y bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:ring-1 focus:ring-inset focus:ring-[#7ebae4]/40"
+				class="block w-full resize-y bg-[#060708] p-5 font-mono text-xs leading-relaxed text-[#edf1f5] outline-none placeholder:text-[#515a66] focus:ring-1 focus:ring-inset focus:ring-[#7ebae4]/40"
 			></textarea>
 		</section>
 	{/if}
 
 	{#if onHardwareNixChange !== undefined && hardwareNix !== undefined}
-		<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
-			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
+		<section>
+			<div class="flex items-center justify-between border-b border-[#22262d] bg-[#101215] px-5 py-2">
 				<div class="flex items-baseline gap-2.5">
-					<span class="font-mono text-xs font-medium text-[#eaf0f6]">hardware.nix</span>
-					<span class="font-mono text-[11px] text-[#8392a5]">{hwLines} lines</span>
+					<span class="font-mono text-xs font-medium text-[#edf1f5]">hardware.nix</span>
+					<span class="font-mono text-[11px] text-[#7d8794]">{hwLines} lines</span>
 				</div>
 				<Button variant="ghost" size="xs" onclick={() => onHardwareNixChange('')}>
 					Clear
@@ -105,7 +105,7 @@
 				spellcheck="false"
 				rows="12"
 				placeholder={PLACEHOLDER_HARDWARE}
-				class="block w-full resize-y bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:ring-1 focus:ring-inset focus:ring-[#7ebae4]/40"
+				class="block w-full resize-y bg-[#060708] p-5 font-mono text-xs leading-relaxed text-[#edf1f5] outline-none placeholder:text-[#515a66] focus:ring-1 focus:ring-inset focus:ring-[#7ebae4]/40"
 			></textarea>
 		</section>
 	{/if}

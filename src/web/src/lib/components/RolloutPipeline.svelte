@@ -93,37 +93,37 @@
 	function dotClass(state: StageState): string {
 		switch (state) {
 			case 'done':
-				return 'bg-[#38b27a] border-[#38b27a]';
+				return 'bg-[#34b87a] border-[#34b87a]';
 			case 'active':
 				return 'bg-[#7ebae4] border-[#7ebae4]';
 			case 'warn':
-				return 'bg-[#d99b38] border-[#d99b38]';
+				return 'bg-[#e0a038] border-[#e0a038]';
 			case 'err':
-				return 'bg-[#df5a5a] border-[#df5a5a]';
+				return 'bg-[#e05858] border-[#e05858]';
 			default:
-				return 'bg-[#080a0e] border-[#3a4759]';
+				return 'bg-[#060708] border-[#323944]';
 		}
 	}
 
 	function labelClass(state: StageState): string {
 		switch (state) {
 			case 'done':
-				return 'text-[#c2cedb]';
+				return 'text-[#bcc4ce]';
 			case 'active':
 				return 'text-[#7ebae4]';
 			case 'warn':
-				return 'text-[#d99b38]';
+				return 'text-[#e0a038]';
 			case 'err':
-				return 'text-[#df5a5a]';
+				return 'text-[#e05858]';
 			default:
-				return 'text-[#556477]';
+				return 'text-[#515a66]';
 		}
 	}
 
 	function lineClass(prevState: StageState): string {
-		if (prevState === 'done') return 'bg-[#1f4b37]';
-		if (prevState === 'warn') return 'bg-[#543f1c]';
-		return 'bg-[#202938]';
+		if (prevState === 'done') return 'bg-[#1c4532]';
+		if (prevState === 'warn') return 'bg-[#4d3a1a]';
+		return 'bg-[#22262d]';
 	}
 </script>
 

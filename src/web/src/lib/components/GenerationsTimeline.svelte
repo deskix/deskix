@@ -74,25 +74,25 @@
 	}
 
 	function nodeDotClass(gen: GenerationView, isActive: boolean, isDesired: boolean): string {
-		if (isActive) return 'bg-[#38b27a] ring-4 ring-[#0c1f17]';
+		if (isActive) return 'bg-[#34b87a] border-[#090a0c]';
 		if (isDesired || gen.status === 'building' || gen.status === 'rolled_back') {
-			return 'bg-[#d99b38] ring-4 ring-[#1e170b]';
+			return 'bg-[#e0a038] border-[#090a0c]';
 		}
 		if (gen.status === 'failed' || gen.status === 'error') {
-			return 'bg-[#df5a5a] ring-4 ring-[#221114]';
+			return 'bg-[#e05858] border-[#090a0c]';
 		}
-		if (gen.status === 'ready') return 'bg-[#7ebae4] ring-4 ring-[#132338]';
-		return 'bg-[#5277c3] ring-4 ring-[#0f131a]';
+		if (gen.status === 'ready') return 'bg-[#7ebae4] border-[#090a0c]';
+		return 'bg-[#4f80d8] border-[#090a0c]';
 	}
 
 	function cardBorderClass(gen: GenerationView, isActive: boolean, isDesired: boolean): string {
-		if (isActive) return 'border-[#1f4b37] bg-[#0e1b17]';
-		if (isDesired) return 'border-[#543f1c] bg-[#19150e]';
+		if (isActive) return 'border-[#1c4532] bg-[#0c1c15]';
+		if (isDesired) return 'border-[#4d3a1a] bg-[#1c160b]';
 		if (gen.status === 'failed' || gen.status === 'error') {
-			return 'border-[#59262c] bg-[#191013]';
+			return 'border-[#522328] bg-[#1f1012]';
 		}
-		if (gen.status === 'ready') return 'border-[#2a4a73] bg-[#111927]';
-		return 'border-[#202938] bg-[#141923]';
+		if (gen.status === 'ready') return 'border-[#26466d] bg-[#101b29]';
+		return 'border-[#22262d] bg-[#15181c]';
 	}
 
 	async function handleRollbackPrevious() {
@@ -167,13 +167,13 @@
 
 <div class="flex flex-col">
 	<div
-		class="flex items-center justify-between gap-2 border-b border-[#202938] bg-[#0f131a] {isRail
+		class="flex items-center justify-between gap-2 border-b border-[#22262d] bg-[#101215] {isRail
 			? 'px-4 py-2.5'
 			: 'px-5 py-2.5'}"
 	>
 		<div class="flex items-center gap-2">
-			<span class="text-xs font-semibold text-[#eaf0f6]">Generations</span>
-			<span class="rounded-[3px] border border-[#202938] bg-[#141923] px-1.5 py-0 font-mono text-[10px] text-[#8392a5]">
+			<span class="text-xs font-semibold text-[#edf1f5]">Generations</span>
+			<span class="rounded-[2px] border border-[#22262d] bg-[#15181c] px-1.5 py-0 font-mono text-[10px] text-[#7d8794]">
 				{generations.length}
 			</span>
 		</div>
@@ -197,17 +197,17 @@
 	</div>
 
 	{#if errorMsg}
-		<div class="border-b border-[#59262c] bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">
+		<div class="border-b border-[#522328] bg-[#1f1012] px-4 py-2 text-xs text-[#e05858]">
 			{errorMsg}
 		</div>
 	{/if}
 	{#if noticeMsg}
-		<div class="flex items-center justify-between gap-3 border-b border-[#1f4b37] bg-[#0c1f17] px-4 py-2 text-xs text-[#38b27a]">
+		<div class="flex items-center justify-between gap-3 border-b border-[#1c4532] bg-[#0c1c15] px-4 py-2 text-xs text-[#34b87a]">
 			<span>{noticeMsg}</span>
 			<button
 				type="button"
 				aria-label="Dismiss"
-				class="cursor-pointer text-[#38b27a]/70 hover:text-[#38b27a]"
+				class="cursor-pointer text-[#34b87a]/70 hover:text-[#34b87a]"
 				onclick={clearNotice}
 			>
 				<XIcon size={13} />
@@ -217,13 +217,13 @@
 
 	<div class={isRail ? 'p-4' : 'max-w-[920px] p-5'}>
 		{#if generations.length === 0}
-			<div class="rounded-[4px] border border-dashed border-[#2c394d] bg-[#141923] py-12 text-center text-xs text-[#556477]">
+			<div class="rounded-[3px] border border-dashed border-[#323944] bg-[#15181c] py-12 text-center text-xs text-[#515a66]">
 				No generations built yet.
 			</div>
 		{:else}
 			<div class="relative space-y-3 pl-5">
 				<div
-					class="pointer-events-none absolute top-3 bottom-3 left-[4px] w-px bg-[#243144]"
+					class="pointer-events-none absolute top-3 bottom-3 left-[4px] w-px bg-[#22262d]"
 					aria-hidden="true"
 				></div>
 
@@ -242,48 +242,48 @@
 						idx === 0 || isActive || isDesired || gen.status === 'building' || gen.status === 'rolled_back'}
 					<article class="relative">
 						<span
-							class="absolute top-3.5 -left-[19px] h-[7px] w-[7px] rounded-full {nodeDotClass(gen, isActive, isDesired)}"
+							class="absolute top-3.5 -left-[20px] h-[9px] w-[9px] rounded-[1px] border {nodeDotClass(gen, isActive, isDesired)}"
 							aria-hidden="true"
 						></span>
 
-						<div class="rounded-[4px] border {cardBorderClass(gen, isActive, isDesired)} {isRail ? 'p-3' : 'p-4'}">
+						<div class="rounded-[3px] border {cardBorderClass(gen, isActive, isDesired)} {isRail ? 'p-3' : 'p-4'}">
 							<div class="flex flex-wrap items-start justify-between gap-2">
 								<div class="min-w-0 space-y-1">
 									<div class="flex flex-wrap items-center gap-1.5">
 										{#if isActive}
-											<span class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-1.5 py-0.5 text-[10px] font-medium text-[#38b27a]">
+											<span class="rounded-[2px] border border-[#1c4532] bg-[#0c1c15] px-1.5 py-0.5 text-[10px] font-medium text-[#34b87a]">
 												Active
 											</span>
 										{:else if isDesired}
-											<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
+											<span class="rounded-[2px] border border-[#4d3a1a] bg-[#1c160b] px-1.5 py-0.5 text-[10px] font-medium text-[#e0a038]">
 												Target
 											</span>
 										{/if}
-										<span class="rounded-[3px] border px-1.5 py-0.5 text-[10px] font-medium capitalize {statusColorClass(gen.status)}">
+										<span class="rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium capitalize {statusColorClass(gen.status)}">
 											{formatLabel(gen.status)}
 										</span>
 										{#if gen.closure_signature}
-											<span class="inline-flex items-center gap-1 rounded-[3px] border border-[#2a4a73] bg-[#132338] px-1.5 py-0.5 text-[10px] font-medium text-[#7ebae4]">
+											<span class="inline-flex items-center gap-1 rounded-[2px] border border-[#26466d] bg-[#101b29] px-1.5 py-0.5 text-[10px] font-medium text-[#7ebae4]">
 												<ShieldCheckIcon size={10} />
 												<span>Signed</span>
 											</span>
 										{/if}
 										{#if !isRail}
-											<span class="text-[11px] text-[#556477]">{gen.target_type}</span>
+											<span class="text-[11px] text-[#515a66]">{gen.target_type}</span>
 										{/if}
 									</div>
-									<div class="truncate font-mono text-xs font-medium text-[#eaf0f6]" title={gen.label || gen.id}>
+									<div class="truncate font-mono text-xs font-medium text-[#edf1f5]" title={gen.label || gen.id}>
 										{gen.label || gen.id.slice(0, 8)}
 									</div>
 								</div>
 
-								<span class="shrink-0 font-mono text-[10px] text-[#8392a5]" title={formatTime(gen.created_at)}>
+								<span class="shrink-0 font-mono text-[10px] text-[#7d8794]" title={formatTime(gen.created_at)}>
 									{formatRelative(gen.created_at)}
 								</span>
 							</div>
 
 							{#if showPipeline}
-								<div class="mt-2.5 rounded-[3px] border border-[#202938] bg-[#080a0e] px-2.5 py-1.5">
+								<div class="mt-2.5 border-t border-[#22262d] pt-2">
 									<RolloutPipeline generation={gen} compact={true} />
 								</div>
 							{/if}
@@ -291,7 +291,7 @@
 							{#if gen.store_path}
 								<div class="mt-2">
 									<code
-										class="inline-block max-w-full truncate rounded-[3px] border border-[#202938] bg-[#080a0e] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4]"
+										class="inline-block max-w-full truncate rounded-[2px] border border-[#22262d] bg-[#060708] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4]"
 										title={gen.store_path}
 									>
 										{shortGen(gen.store_path)}
@@ -300,12 +300,12 @@
 							{/if}
 
 							{#if gen.error_message}
-								<div class="mt-2 line-clamp-2 rounded-[3px] border border-[#59262c] bg-[#221114] px-2 py-1 font-mono text-[11px] text-[#df5a5a]" title={gen.error_message}>
+								<div class="mt-2 line-clamp-2 rounded-[2px] border border-[#522328] bg-[#1f1012] px-2 py-1 font-mono text-[11px] text-[#e05858]" title={gen.error_message}>
 									{gen.error_message}
 								</div>
 							{/if}
 
-							<div class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#202938]/80 pt-2">
+							<div class="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#22262d] pt-2">
 								<Button variant="ghost" size="xs" onclick={() => onOpenLogs(gen.id)}>
 									Logs
 								</Button>
@@ -352,8 +352,8 @@
 							</div>
 
 							{#if canaryGenId === gen.id}
-								<div class="mt-2.5 space-y-2 rounded-[3px] border border-[#202938] bg-[#080a0e] p-2.5">
-									<div class="flex items-center justify-between gap-2 text-[11px] text-[#8392a5]">
+								<div class="mt-2.5 space-y-2 border-t border-[#22262d] pt-2.5">
+									<div class="flex items-center justify-between gap-2 text-[11px] text-[#7d8794]">
 										<span>Select canary nodes</span>
 										<Button
 											size="xs"
@@ -365,15 +365,15 @@
 									</div>
 									<div class="flex flex-wrap gap-1.5">
 										{#each groupNodes as n (n.id)}
-											<label class="flex cursor-pointer items-center gap-1.5 rounded-[3px] border border-[#2c394d] bg-[#141923] px-2 py-1 font-mono text-[11px]">
+											<label class="flex cursor-pointer items-center gap-1.5 rounded-[2px] border border-[#323944] bg-[#060708] px-2 py-1 font-mono text-[11px]">
 												<input
 													type="checkbox"
 													checked={canarySelection.includes(n.id)}
 													onchange={() => toggleCanaryNode(n.id)}
-													class="h-3.5 w-3.5 accent-[#5277c3]"
+													class="h-3.5 w-3.5 accent-[#4f80d8]"
 												/>
-												<span class="text-[#eaf0f6]">{n.hostname}</span>
-												<span class="text-[10px] {n.status === 'online' ? 'text-[#38b27a]' : 'text-[#8392a5]'}">
+												<span class="text-[#edf1f5]">{n.hostname}</span>
+												<span class="text-[10px] {n.status === 'online' ? 'text-[#34b87a]' : 'text-[#7d8794]'}">
 													{n.status}
 												</span>
 											</label>
@@ -383,15 +383,15 @@
 							{/if}
 
 							{#if expandedId === gen.id}
-								<div class="mt-2.5 space-y-2.5 border-t border-[#202938] pt-2.5">
+								<div class="mt-2.5 space-y-2.5 border-t border-[#22262d] pt-2.5">
 									<div>
-										<div class="mb-1 text-[11px] font-medium text-[#8392a5]">Settings snapshot</div>
-										<pre class="max-h-48 overflow-auto rounded-[3px] border border-[#202938] bg-[#080a0e] p-2.5 font-mono text-[11px] text-[#c2cedb]">{gen.policy_snapshot}</pre>
+										<div class="mb-1 text-[11px] font-medium text-[#7d8794]">Settings snapshot</div>
+										<pre class="max-h-48 overflow-auto rounded-[2px] border border-[#22262d] bg-[#060708] p-2.5 font-mono text-[11px] text-[#bcc4ce]">{gen.policy_snapshot}</pre>
 									</div>
 									{#if gen.custom_nix_snapshot}
 										<div>
-											<div class="mb-1 text-[11px] font-medium text-[#8392a5]">Nix snapshot</div>
-											<pre class="max-h-48 overflow-auto rounded-[3px] border border-[#202938] bg-[#080a0e] p-2.5 font-mono text-[11px] text-[#c2cedb]">{gen.custom_nix_snapshot}</pre>
+											<div class="mb-1 text-[11px] font-medium text-[#7d8794]">Nix snapshot</div>
+											<pre class="max-h-48 overflow-auto rounded-[2px] border border-[#22262d] bg-[#060708] p-2.5 font-mono text-[11px] text-[#bcc4ce]">{gen.custom_nix_snapshot}</pre>
 										</div>
 									{/if}
 								</div>

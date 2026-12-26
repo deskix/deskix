@@ -6,12 +6,15 @@
 	import RawNixEditor from '#lib/components/RawNixEditor.svelte';
 	import SecretsVault from '#lib/components/SecretsVault.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { headerState } from '#lib/header.svelte.js';
 	import CodeIcon from 'phosphor-svelte/lib/CodeIcon';
 	import KeyIcon from 'phosphor-svelte/lib/KeyIcon';
 	import SlidersHorizontalIcon from 'phosphor-svelte/lib/SlidersHorizontalIcon';
 	import XIcon from 'phosphor-svelte/lib/XIcon';
 	import { cleanPolicyForSave, clonePolicy } from '#lib/policy.js';
 	import type { EvalDiffView, Policy } from '#lib/types.js';
+
+	const headerOwner = Symbol('org-header');
 
 	let activeTab = $state<'policy' | 'secrets' | 'nix'>('policy');
 
@@ -33,6 +36,8 @@
 	let errorMsg = $state<string | null>(null);
 	let noticeMsg = $state<string | null>(null);
 	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+	const basePkgCount = $derived(draftPolicy.apps?.length ?? 0);
 
 	const isDirty = $derived(
 		savedName !== draftName ||
@@ -137,19 +142,6 @@
 		draftPolicy = next;
 	}
 
-	function addFlatpak(id: string) {
-		const next = clonePolicy(draftPolicy);
-		next.flatpaks = next.flatpaks ?? [];
-		if (!next.flatpaks.includes(id)) next.flatpaks.push(id);
-		draftPolicy = next;
-	}
-
-	function removeFlatpak(id: string) {
-		const next = clonePolicy(draftPolicy);
-		next.flatpaks = (next.flatpaks ?? []).filter((a) => a !== id);
-		draftPolicy = next;
-	}
-
 	function onGlobalKeydown(e: KeyboardEvent) {
 		if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
 			e.preventDefault();
@@ -157,71 +149,59 @@
 		}
 	}
 
+	$effect(() => {
+		headerState.set(headerOwner, {
+			crumbs: [{ label: 'Organization', href: '/org' }],
+			dirty: isDirty,
+			metrics: loading ? null : orgMetrics,
+			actions: loading ? null : orgActions
+		});
+	});
+
 	onMount(() => {
 		void load();
 		return () => {
 			if (noticeTimer) clearTimeout(noticeTimer);
+			headerState.clear(headerOwner);
 		};
 	});
 </script>
 
+{#snippet orgMetrics()}
+	<span class="truncate text-[11px] whitespace-nowrap text-[#7d8794]">
+		<span class="text-[#edf1f5]">{draftName || 'Organization'}</span> /
+		<span class="font-mono text-[#7ebae4]">{draftChannel || 'nixos-26.05'}</span> /
+		<span class="font-mono text-[#bcc4ce]">{basePkgCount} pkgs</span>
+	</span>
+{/snippet}
+
+{#snippet orgActions()}
+	<Button variant="outline" size="xs" disabled={evaluating} onclick={handleEval}>
+		{evaluating ? 'Evaluating...' : 'Eval'}
+	</Button>
+	<Button size="xs" disabled={saving || !isDirty} onclick={handleSave}>
+		{saving ? 'Saving...' : 'Save'}
+	</Button>
+{/snippet}
+
 <svelte:window onkeydown={onGlobalKeydown} />
 
-<div class="flex flex-1 flex-col">
+<div class="flex min-w-0 flex-1 flex-col">
 	{#if loading}
-		<div class="py-16 text-center text-xs text-[#869ab2]">Loading...</div>
+		<div class="py-16 text-center text-xs text-[#7d8794]">Loading...</div>
 	{:else}
-		{@const basePkgCount = (draftPolicy.apps?.length ?? 0) + (draftPolicy.flatpaks?.length ?? 0)}
-		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#202938] bg-[#0f131a]/70 px-5 py-2.5">
-			<div class="flex flex-wrap items-center gap-2.5">
-				<h1 class="font-sans text-sm font-semibold text-[#eaf0f6]">Organization</h1>
-				{#if isDirty}
-					<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
-						Unsaved
-					</span>
-				{/if}
-			</div>
-
-			<div class="flex flex-wrap items-center gap-2">
-				<Button variant="outline" size="xs" disabled={evaluating} onclick={handleEval}>
-					{evaluating ? 'Evaluating...' : 'Eval'}
-				</Button>
-				<Button size="xs" disabled={saving || !isDirty} onclick={handleSave}>
-					{saving ? 'Saving...' : 'Save'}
-				</Button>
-			</div>
-		</div>
-
-		<div class="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[#202938] bg-[#0f131a] px-5 py-2 text-xs">
-			<div class="flex items-center gap-2">
-				<span class="text-[#8392a5]">Name</span>
-				<span class="font-medium text-[#eaf0f6]">{draftName || 'Organization'}</span>
-			</div>
-			<div class="flex items-center gap-2">
-				<span class="text-[#8392a5]">Channel</span>
-				<code class="rounded-[3px] border border-[#2a4a73] bg-[#132338] px-1.5 py-0.5 font-mono text-[10px] text-[#7ebae4]">
-					{draftChannel || 'nixos-26.05'}
-				</code>
-			</div>
-			<div class="flex items-center gap-2">
-				<span class="text-[#8392a5]">Base packages</span>
-				<span class="font-mono text-[#eaf0f6]">{basePkgCount}</span>
-			</div>
-			<div class="text-[11px] text-[#8392a5] sm:ml-auto">Applies to all groups &amp; nodes</div>
-		</div>
-
 		{#if errorMsg}
-			<div class="border-b border-[#59262c] bg-[#221114] px-5 py-2 text-xs text-[#df5a5a]">
+			<div class="border-b border-[#522328] bg-[#1f1012] px-5 py-2 text-xs text-[#e05858]">
 				{errorMsg}
 			</div>
 		{/if}
 		{#if noticeMsg}
-			<div class="flex items-center justify-between gap-3 border-b border-[#1f4b37] bg-[#0c1f17] px-5 py-2 text-xs text-[#38b27a]">
+			<div class="flex items-center justify-between gap-3 border-b border-[#1c4532] bg-[#0c1c15] px-5 py-2 text-xs text-[#34b87a]">
 				<span>{noticeMsg}</span>
 				<button
 					type="button"
 					aria-label="Dismiss"
-					class="cursor-pointer text-[#38b27a]/70 hover:text-[#38b27a]"
+					class="cursor-pointer text-[#34b87a]/70 hover:text-[#34b87a]"
 					onclick={clearNotice}
 				>
 					<XIcon size={13} />
@@ -230,16 +210,16 @@
 		{/if}
 
 		{#if evalError || evalResult}
-			<section class="border-b border-[#202938] bg-[#080a0e]">
-				<div class="flex items-center justify-between border-b border-[#202938] px-5 py-2">
+			<section class="border-b border-[#22262d] bg-[#060708]">
+				<div class="flex items-center justify-between border-b border-[#22262d] px-5 py-2">
 					<div class="flex items-center gap-2 text-xs font-medium">
-						<span class="text-[#8392a5]">Nix Eval</span>
+						<span class="text-[#7d8794]">Nix Eval</span>
 						{#if evalError || (evalResult && evalResult.errors.length > 0)}
-							<span class="rounded-[3px] border border-[#59262c] bg-[#221114] px-1.5 py-0.5 text-[10px] text-[#df5a5a]">
+							<span class="rounded-[2px] border border-[#522328] bg-[#1f1012] px-1.5 py-0.5 text-[10px] text-[#e05858]">
 								Error
 							</span>
 						{:else}
-							<span class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-1.5 py-0.5 text-[10px] text-[#38b27a]">
+							<span class="rounded-[2px] border border-[#1c4532] bg-[#0c1c15] px-1.5 py-0.5 text-[10px] text-[#34b87a]">
 								Eval OK
 							</span>
 						{/if}
@@ -257,38 +237,38 @@
 				</div>
 				<div class="px-5 py-3">
 					{#if evalError}
-						<div class="font-mono text-xs text-[#df5a5a]">{evalError}</div>
+						<div class="font-mono text-xs text-[#e05858]">{evalError}</div>
 					{:else if evalResult && evalResult.errors.length > 0}
 						<div class="space-y-1">
 							{#each evalResult.errors as err, idx (idx)}
-								<div class="font-mono text-xs text-[#df5a5a]">{err}</div>
+								<div class="font-mono text-xs text-[#e05858]">{err}</div>
 							{/each}
 						</div>
 					{:else if evalResult}
 						<div class="grid grid-cols-2 gap-x-6 gap-y-2 text-xs sm:grid-cols-6">
 							<div>
-								<span class="block text-[11px] text-[#8392a5]">Packages</span>
-								<span class="font-mono text-[#eaf0f6]">{evalResult.apps.length}</span>
+								<span class="block text-[11px] text-[#7d8794]">Packages</span>
+								<span class="font-mono text-[#edf1f5]">{evalResult.apps.length}</span>
 							</div>
 							<div>
-								<span class="block text-[11px] text-[#8392a5]">SSH</span>
-								<span class="font-mono text-[#eaf0f6]">{evalResult.ssh_enabled ? 'on' : 'off'}</span>
+								<span class="block text-[11px] text-[#7d8794]">SSH</span>
+								<span class="font-mono text-[#edf1f5]">{evalResult.ssh_enabled ? 'on' : 'off'}</span>
 							</div>
 							<div>
-								<span class="block text-[11px] text-[#8392a5]">TCP</span>
-								<span class="font-mono text-[#eaf0f6]">{evalResult.tcp_ports.join(', ') || 'none'}</span>
+								<span class="block text-[11px] text-[#7d8794]">TCP</span>
+								<span class="font-mono text-[#edf1f5]">{evalResult.tcp_ports.join(', ') || 'none'}</span>
 							</div>
 							<div>
-								<span class="block text-[11px] text-[#8392a5]">UDP</span>
-								<span class="font-mono text-[#eaf0f6]">{evalResult.udp_ports.join(', ') || 'none'}</span>
+								<span class="block text-[11px] text-[#7d8794]">UDP</span>
+								<span class="font-mono text-[#edf1f5]">{evalResult.udp_ports.join(', ') || 'none'}</span>
 							</div>
 							<div>
-								<span class="block text-[11px] text-[#8392a5]">GC</span>
-								<span class="font-mono text-[#eaf0f6]">{evalResult.gc_options || '-'}</span>
+								<span class="block text-[11px] text-[#7d8794]">GC</span>
+								<span class="font-mono text-[#edf1f5]">{evalResult.gc_options || '-'}</span>
 							</div>
 							<div>
-								<span class="block text-[11px] text-[#8392a5]">Boot limit</span>
-								<span class="font-mono text-[#eaf0f6]">{evalResult.configuration_limit}</span>
+								<span class="block text-[11px] text-[#7d8794]">Boot limit</span>
+								<span class="font-mono text-[#edf1f5]">{evalResult.configuration_limit}</span>
 							</div>
 						</div>
 					{/if}
@@ -296,12 +276,12 @@
 			</section>
 		{/if}
 
-		<nav class="flex items-center gap-1 overflow-x-auto border-b border-[#202938] bg-[#0f131a] px-5">
+		<nav class="flex items-center gap-1 overflow-x-auto border-b border-[#22262d] bg-[#101215] px-5">
 			<button
 				type="button"
 				class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'policy'
-					? 'border-[#7ebae4] text-[#eaf0f6]'
-					: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+					? 'border-[#7ebae4] text-[#edf1f5]'
+					: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 				onclick={() => (activeTab = 'policy')}
 			>
 				<SlidersHorizontalIcon size={13} />
@@ -310,8 +290,8 @@
 			<button
 				type="button"
 				class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'secrets'
-					? 'border-[#7ebae4] text-[#eaf0f6]'
-					: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+					? 'border-[#7ebae4] text-[#edf1f5]'
+					: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 				onclick={() => (activeTab = 'secrets')}
 			>
 				<KeyIcon size={13} />
@@ -320,8 +300,8 @@
 			<button
 				type="button"
 				class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'nix'
-					? 'border-[#7ebae4] text-[#eaf0f6]'
-					: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+					? 'border-[#7ebae4] text-[#edf1f5]'
+					: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 				onclick={() => (activeTab = 'nix')}
 			>
 				<CodeIcon size={13} />
@@ -355,12 +335,9 @@
 		<PackageSearchModal
 			open={showPkgSearch}
 			selectedApps={draftPolicy.apps ?? []}
-			selectedFlatpaks={draftPolicy.flatpaks ?? []}
 			channel={draftChannel}
 			onAddApp={addApp}
 			onRemoveApp={removeApp}
-			onAddFlatpak={addFlatpak}
-			onRemoveFlatpak={removeFlatpak}
 			onClose={() => (showPkgSearch = false)}
 		/>
 	{/if}

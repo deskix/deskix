@@ -17,12 +17,12 @@
 
 	const clamped = $derived(Math.min(100, Math.max(0, percent || 0)));
 	const fillColor = $derived(
-		clamped >= dangerAt ? 'bg-[#df5a5a]' : clamped >= warnAt ? 'bg-[#d99b38]' : 'bg-[#7ebae4]'
+		clamped >= dangerAt ? 'bg-[#e05858]' : clamped >= warnAt ? 'bg-[#e0a038]' : 'bg-[#7ebae4]'
 	);
 </script>
 
 <div
-	class="overflow-hidden rounded-[1px] bg-[#1d2633] {widthClass} {heightClass}"
+	class="overflow-hidden rounded-[1px] bg-[#1b1f25] {widthClass} {heightClass}"
 	role="meter"
 	aria-valuenow={Math.round(clamped)}
 	aria-valuemin={0}

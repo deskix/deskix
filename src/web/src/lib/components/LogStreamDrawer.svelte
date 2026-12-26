@@ -30,9 +30,9 @@
 	let scrollEl = $state<HTMLDivElement | null>(null);
 
 	function lineColor(stream: string): string {
-		if (stream === 'stderr') return 'text-[#df5a5a]';
+		if (stream === 'stderr') return 'text-[#e05858]';
 		if (stream === 'status' || stream === 'node') return 'text-[#7ebae4]';
-		return 'text-[#c2cedb]';
+		return 'text-[#bcc4ce]';
 	}
 
 	function inferStream(line: string): string {
@@ -143,29 +143,29 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="fixed inset-0 z-50 flex justify-end bg-[#04060a]/80"
+		class="fixed inset-0 z-50 flex justify-end bg-[#050608]/80"
 		onclick={(e) => {
 			if (e.target === e.currentTarget) onClose();
 		}}
 	>
 		<div
-			class="flex h-full w-full max-w-2xl flex-col border-l border-[#2c394d] bg-[#141923]"
+			class="flex h-full w-full max-w-2xl flex-col border-l border-[#323944] bg-[#15181c]"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Build logs"
 			tabindex="-1"
 		>
-			<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#202938] bg-[#0f131a] px-5 py-3">
+			<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#22262d] bg-[#101215] px-5 py-3">
 				<div class="space-y-0.5">
 					<div class="flex items-center gap-2">
-						<h2 class="font-sans text-sm font-semibold text-[#eaf0f6]">Logs</h2>
+						<h2 class="font-sans text-sm font-semibold text-[#edf1f5]">Logs</h2>
 						{#if gen}
-							<span class="rounded-[3px] border px-1.5 py-0.5 text-[10px] font-medium capitalize {statusColorClass(gen.status)}">
+							<span class="rounded-[2px] border px-1.5 py-0.5 text-[10px] font-medium capitalize {statusColorClass(gen.status)}">
 								{formatLabel(gen.status)}
 							</span>
 						{/if}
 					</div>
-					<div class="font-mono text-[11px] text-[#8392a5]">
+					<div class="font-mono text-[11px] text-[#7d8794]">
 						{generationId}
 						{#if gen?.store_path}
 							/ <span class="text-[#7ebae4]">{shortGen(gen.store_path)}</span>
@@ -179,7 +179,7 @@
 					</Button>
 					<Button variant="outline" size="xs" onclick={copyLogs}>
 						{#if copied}
-							<CheckIcon size={12} class="text-[#38b27a]" />
+							<CheckIcon size={12} class="text-[#34b87a]" />
 							<span>Copied</span>
 						{:else}
 							<CopyIcon size={12} />
@@ -193,29 +193,29 @@
 			</div>
 
 			{#if gen}
-				<div class="border-b border-[#202938] bg-[#0b0e13]">
+				<div class="border-b border-[#22262d] bg-[#090a0c]">
 					<RolloutPipeline generation={gen} />
 				</div>
 			{/if}
 
 			{#if errorMsg}
-				<div class="border-b border-[#59262c] bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">
+				<div class="border-b border-[#522328] bg-[#1f1012] px-4 py-2 text-xs text-[#e05858]">
 					{errorMsg}
 				</div>
 			{/if}
 
 			{#if gen?.error_message}
-				<div class="border-b border-[#59262c] bg-[#221114] px-4 py-2 font-mono text-xs text-[#df5a5a]">
+				<div class="border-b border-[#522328] bg-[#1f1012] px-4 py-2 font-mono text-xs text-[#e05858]">
 					{gen.error_message}
 				</div>
 			{/if}
 
 			<div
 				bind:this={scrollEl}
-				class="min-h-0 flex-1 overflow-auto bg-[#080a0e] p-4 font-mono text-[11px] leading-relaxed"
+				class="min-h-0 flex-1 overflow-auto bg-[#060708] p-4 font-mono text-[11px] leading-relaxed"
 			>
 				{#if lines.length === 0}
-					<div class="py-10 text-center font-sans text-xs text-[#8392a5]">
+					<div class="py-10 text-center font-sans text-xs text-[#7d8794]">
 						{gen?.status === 'building' ? 'Waiting for output...' : 'No log output.'}
 					</div>
 				{:else}

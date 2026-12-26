@@ -8,33 +8,24 @@
 	interface Props {
 		open: boolean;
 		selectedApps: string[];
-		selectedFlatpaks: string[];
 		inheritedApps?: string[];
-		inheritedFlatpaks?: string[];
 		channel?: string;
 		onAddApp: (name: string) => void;
 		onRemoveApp: (name: string) => void;
-		onAddFlatpak: (id: string) => void;
-		onRemoveFlatpak: (id: string) => void;
 		onClose: () => void;
 	}
 
 	let {
 		open,
 		selectedApps,
-		selectedFlatpaks,
 		inheritedApps = [],
-		inheritedFlatpaks = [],
 		channel,
 		onAddApp,
 		onRemoveApp,
-		onAddFlatpak,
-		onRemoveFlatpak,
 		onClose
 	}: Props = $props();
 
 	let query = $state('');
-	let kind = $state<'all' | 'nixpkgs' | 'flatpak'>('all');
 	let results = $state<PackageSearchItem[]>([]);
 	let loading = $state(false);
 	let errorMsg = $state<string | null>(null);
@@ -44,77 +35,48 @@
 	let reqSeq = 0;
 
 	const selectedAppSet = $derived(new Set(selectedApps));
-	const selectedFlatpakSet = $derived(new Set(selectedFlatpaks));
 	const inheritedAppSet = $derived(new Set(inheritedApps));
-	const inheritedFlatpakSet = $derived(new Set(inheritedFlatpaks));
-
 	const trimmedQuery = $derived(query.trim());
 
 	const customRows = $derived.by((): PackageSearchItem[] => {
 		if (!trimmedQuery) return [];
-		const out: PackageSearchItem[] = [];
-		const exactNix = results.some(
-			(r) => r.source === 'nixpkgs' && r.name === trimmedQuery
-		);
-		const exactFp = results.some(
-			(r) => r.source === 'flatpak' && r.name === trimmedQuery
-		);
-		if ((kind === 'all' || kind === 'nixpkgs') && !exactNix) {
-			out.push({
+		const exactNix = results.some((r) => r.name === trimmedQuery);
+		if (exactNix) return [];
+		return [
+			{
 				name: trimmedQuery,
 				source: 'nixpkgs',
 				version: '',
 				description: 'Add custom nixpkgs attr'
-			});
-		}
-		if ((kind === 'all' || kind === 'flatpak') && !exactFp && trimmedQuery.includes('.')) {
-			out.push({
-				name: trimmedQuery,
-				source: 'flatpak',
-				version: '',
-				description: 'Add custom flatpak ID'
-			});
-		}
-		return out;
+			}
+		];
 	});
 
 	const allRows = $derived([...customRows, ...results]);
 
 	function isSelected(item: PackageSearchItem): boolean {
-		return item.source === 'nixpkgs'
-			? selectedAppSet.has(item.name)
-			: selectedFlatpakSet.has(item.name);
+		return selectedAppSet.has(item.name);
 	}
 
 	function isInherited(item: PackageSearchItem): boolean {
-		return item.source === 'nixpkgs'
-			? inheritedAppSet.has(item.name)
-			: inheritedFlatpakSet.has(item.name);
+		return inheritedAppSet.has(item.name);
 	}
 
 	function toggleItem(item: PackageSearchItem) {
 		if (isInherited(item) && !isSelected(item)) return;
-		if (item.source === 'nixpkgs') {
-			if (selectedAppSet.has(item.name)) {
-				onRemoveApp(item.name);
-			} else {
-				onAddApp(item.name);
-			}
+		if (selectedAppSet.has(item.name)) {
+			onRemoveApp(item.name);
 		} else {
-			if (selectedFlatpakSet.has(item.name)) {
-				onRemoveFlatpak(item.name);
-			} else {
-				onAddFlatpak(item.name);
-			}
+			onAddApp(item.name);
 		}
 	}
 
-	async function runSearch(q: string, k: 'all' | 'nixpkgs' | 'flatpak') {
+	async function runSearch(q: string) {
 		const seq = ++reqSeq;
 		loading = true;
 		errorMsg = null;
 		try {
-			const data = await searchPackages(q, k, channel);
+			const data = await searchPackages(q, 'nixpkgs', channel);
 			if (seq !== reqSeq) return;
 			results = data;
 			activeIndex = 0;
@@ -129,26 +91,21 @@
 	$effect(() => {
 		if (open) {
 			void tick().then(() => inputEl?.focus());
-			void runSearch(query, kind);
+			void runSearch(query);
 		}
 	});
 
-	function scheduleSearch(nextQ: string, nextKind: 'all' | 'nixpkgs' | 'flatpak') {
+	function scheduleSearch(nextQ: string) {
 		if (debounceTimer) clearTimeout(debounceTimer);
 		debounceTimer = setTimeout(() => {
-			void runSearch(nextQ, nextKind);
+			void runSearch(nextQ);
 		}, 200);
 	}
 
 	function handleInput(e: Event) {
 		const val = (e.currentTarget as HTMLInputElement).value;
 		query = val;
-		scheduleSearch(val, kind);
-	}
-
-	function setKind(next: 'all' | 'nixpkgs' | 'flatpak') {
-		kind = next;
-		scheduleSearch(query, next);
+		scheduleSearch(val);
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -179,65 +136,51 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-[#04060a]/80 px-4 pt-20"
+		class="fixed inset-0 z-50 flex items-start justify-center bg-[#050608]/80 px-4 pt-20"
 		onclick={(e) => {
 			if (e.target === e.currentTarget) onClose();
 		}}
 	>
 		<div
-			class="flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-[4px] border border-[#2c394d] bg-[#141923]"
+			class="flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-[3px] border border-[#323944] bg-[#15181c]"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Add package"
 			tabindex="-1"
 			onkeydown={handleKeydown}
 		>
-			<div class="flex items-center gap-2.5 border-b border-[#202938] bg-[#080a0e] px-4 py-2.5">
+			<div class="flex items-center gap-2.5 border-b border-[#22262d] bg-[#060708] px-4 py-2.5">
 				<MagnifyingGlassIcon size={15} class="shrink-0 text-[#7ebae4]" />
 				<input
 					bind:this={inputEl}
 					type="text"
 					value={query}
 					oninput={handleInput}
-					placeholder="Search nixpkgs or flatpak..."
-					class="w-full bg-transparent font-mono text-xs text-[#eaf0f6] outline-none placeholder:font-sans placeholder:text-[#556477]"
+					placeholder="Search nixpkgs..."
+					class="w-full bg-transparent font-mono text-xs text-[#edf1f5] outline-none placeholder:font-sans placeholder:text-[#515a66]"
 				/>
 				<Button variant="ghost" size="xs" onclick={onClose}>Esc</Button>
 			</div>
 
-			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
-				<div class="flex items-center gap-1">
-					{#each [
-						{ id: 'all', label: 'All' },
-						{ id: 'nixpkgs', label: 'nixpkgs' },
-						{ id: 'flatpak', label: 'flatpak' }
-					] as tab (tab.id)}
-						<button
-							type="button"
-							class="cursor-pointer rounded-[3px] border px-2 py-0.5 text-[11px] font-medium {kind === tab.id
-								? 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]'
-								: 'border-transparent text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6]'}"
-							onclick={() => setKind(tab.id as 'all' | 'nixpkgs' | 'flatpak')}
-						>
-							{tab.label}
-						</button>
-					{/each}
-				</div>
-				<span class="font-mono text-[11px] text-[#8392a5]">
+			<div class="flex items-center justify-between border-b border-[#22262d] bg-[#101215] px-4 py-2">
+				<span class="rounded-[2px] border border-[#26466d] bg-[#101b29] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4]">
+					nixpkgs
+				</span>
+				<span class="font-mono text-[11px] text-[#7d8794]">
 					{#if loading}searching...{:else}{allRows.length} items{/if}
 				</span>
 			</div>
 
 			{#if errorMsg}
-				<div class="border-b border-[#59262c] bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">
+				<div class="border-b border-[#522328] bg-[#1f1012] px-4 py-2 text-xs text-[#e05858]">
 					{errorMsg}
 				</div>
 			{/if}
 
 			<div class="min-h-0 flex-1 overflow-y-auto">
 				{#if allRows.length === 0 && !loading}
-					<div class="py-10 text-center text-xs text-[#8392a5]">
-						{trimmedQuery === '' && kind === 'nixpkgs' ? 'Type to search nixpkgs.' : 'No matches.'}
+					<div class="py-10 text-center text-xs text-[#7d8794]">
+						{trimmedQuery === '' ? 'Type to search nixpkgs.' : 'No matches.'}
 					</div>
 				{:else}
 					{#each allRows as item, i (`${item.source}:${item.name}:${i < customRows.length ? 'c' : 'r'}`)}
@@ -246,29 +189,26 @@
 						{@const isCustom = i < customRows.length}
 						<button
 							type="button"
-							class="flex w-full cursor-pointer items-center justify-between gap-3 border-b border-[#202938] px-4 py-2 text-left {i ===
+							class="flex w-full cursor-pointer items-center justify-between gap-3 border-b border-[#22262d] px-4 py-2 text-left {i ===
 							activeIndex
-								? 'bg-[#132338]'
-								: 'hover:bg-[#1a212e]'}"
+								? 'bg-[#101b29]'
+								: 'hover:bg-[#1b1f25]'}"
 							onmouseenter={() => (activeIndex = i)}
 							onclick={() => toggleItem(item)}
 						>
 							<div class="min-w-0 flex-1">
 								<div class="flex items-center gap-2">
-									<span class="truncate font-mono text-xs text-[#eaf0f6]">
+									<span class="truncate font-mono text-xs text-[#edf1f5]">
 										{isCustom ? `+ ${item.name}` : item.name}
 									</span>
-									<span class="rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0 font-mono text-[10px] text-[#8392a5]">
-										{item.source}
-									</span>
 									{#if item.version}
-										<span class="font-mono text-[10px] text-[#556477]">
+										<span class="font-mono text-[10px] text-[#515a66]">
 											{item.version}
 										</span>
 									{/if}
 								</div>
 								{#if item.description}
-									<div class="truncate text-[11px] text-[#8392a5]">
+									<div class="truncate text-[11px] text-[#7d8794]">
 										{item.description}
 									</div>
 								{/if}
@@ -276,11 +216,11 @@
 
 							<div class="shrink-0 text-[11px] font-medium">
 								{#if added}
-									<span class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-1.5 py-0.5 text-[10px] text-[#38b27a]">
+									<span class="rounded-[2px] border border-[#1c4532] bg-[#0c1c15] px-1.5 py-0.5 text-[10px] text-[#34b87a]">
 										Added
 									</span>
 								{:else if inherited}
-									<span class="rounded-[3px] border border-dashed border-[#2c394d] bg-[#080a0e] px-1.5 py-0.5 text-[10px] text-[#8392a5]">
+									<span class="rounded-[2px] border border-dashed border-[#323944] bg-[#060708] px-1.5 py-0.5 text-[10px] text-[#7d8794]">
 										Inherited
 									</span>
 								{:else}
@@ -292,7 +232,7 @@
 				{/if}
 			</div>
 
-			<div class="flex items-center justify-between border-t border-[#202938] bg-[#0f131a] px-4 py-2 text-[11px] text-[#556477]">
+			<div class="flex items-center justify-between border-t border-[#22262d] bg-[#101215] px-4 py-2 text-[11px] text-[#515a66]">
 				<span>Use arrow keys to navigate, Enter to toggle</span>
 				<span>Esc to close</span>
 			</div>

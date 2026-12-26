@@ -126,39 +126,39 @@
 	}
 </script>
 
-<div class="space-y-4 p-5">
+<div class="divide-y divide-[#22262d]">
 	{#if errorMsg}
-		<div class="rounded-[3px] border border-[#59262c] bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">
+		<div class="bg-[#1f1012] px-5 py-2 text-xs text-[#e05858]">
 			{errorMsg}
 		</div>
 	{/if}
 
-	<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
-		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#202938] bg-[#0f131a] px-4 py-2.5">
-			<h2 class="text-xs font-semibold text-[#eaf0f6]">Add secret</h2>
-			<span class="rounded-[3px] border border-[#2a4a73] bg-[#132338] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4]">
+	<section>
+		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#22262d] bg-[#101215] px-5 py-2">
+			<h2 class="text-xs font-semibold text-[#edf1f5]">Add secret</h2>
+			<span class="rounded-[2px] border border-[#26466d] bg-[#101b29] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4]">
 				RAM tmpfs /run/deskix-secrets/
 			</span>
 		</div>
 
-		<form class="space-y-4 p-4" onsubmit={handleSubmit}>
+		<form class="space-y-4 bg-[#090a0c] px-5 py-4" onsubmit={handleSubmit}>
 			<div class="grid gap-4 sm:grid-cols-2">
 				<label class="space-y-1">
-					<span class="block text-[11px] text-[#8392a5]">Name</span>
+					<span class="block text-[11px] text-[#7d8794]">Name</span>
 					<input
 						type="text"
 						bind:value={name}
 						placeholder="wifi_psk"
-						class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+						class="h-8 w-full rounded-[2px] border border-[#323944] bg-[#060708] px-2.5 font-mono text-xs text-[#edf1f5] outline-none placeholder:text-[#515a66] focus:border-[#7ebae4]"
 					/>
 				</label>
 
 				<div class="space-y-1">
 					<div class="flex items-center justify-between">
-						<span class="text-[11px] text-[#8392a5]">Value</span>
+						<span class="text-[11px] text-[#7d8794]">Value</span>
 						<button
 							type="button"
-							class="cursor-pointer text-[11px] text-[#8392a5] hover:text-[#7ebae4]"
+							class="cursor-pointer text-[11px] text-[#7d8794] hover:text-[#7ebae4]"
 							onclick={() => (reveal = !reveal)}
 						>
 							{reveal ? 'Hide' : 'Show'}
@@ -170,7 +170,7 @@
 							bind:value={value}
 							autocomplete="off"
 							placeholder="secret value"
-							class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+							class="h-8 w-full rounded-[2px] border border-[#323944] bg-[#060708] px-2.5 font-mono text-xs text-[#edf1f5] outline-none placeholder:text-[#515a66] focus:border-[#7ebae4]"
 						/>
 					{:else}
 						<input
@@ -178,7 +178,7 @@
 							bind:value={value}
 							autocomplete="new-password"
 							placeholder="********"
-							class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+							class="h-8 w-full rounded-[2px] border border-[#323944] bg-[#060708] px-2.5 font-mono text-xs text-[#edf1f5] outline-none placeholder:text-[#515a66] focus:border-[#7ebae4]"
 						/>
 					{/if}
 				</div>
@@ -192,37 +192,37 @@
 		</form>
 	</section>
 
-	<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
-		<div class="border-b border-[#202938] bg-[#0f131a] px-4 py-2.5 text-xs font-semibold text-[#eaf0f6]">
+	<section>
+		<div class="border-b border-[#22262d] bg-[#101215] px-5 py-2 text-xs font-semibold text-[#edf1f5]">
 			Active secrets ({secrets.length})
 		</div>
 		{#if secrets.length === 0}
-			<div class="py-10 text-center text-xs text-[#556477]">No secrets configured</div>
+			<div class="bg-[#090a0c] py-10 text-center text-xs text-[#515a66]">No secrets configured</div>
 		{:else}
 			<Table.Root>
-				<Table.Header class="border-b border-[#202938] bg-[#0b0e13]">
+				<Table.Header class="border-b border-[#22262d] bg-[#090a0c]">
 					<Table.Row class="hover:bg-transparent">
-						<Table.Head class="h-8 px-4 text-[11px] font-medium text-[#8392a5]">Name</Table.Head>
-						<Table.Head class="h-8 text-[11px] font-medium text-[#8392a5]">Mount path</Table.Head>
-						<Table.Head class="h-8 text-[11px] font-medium text-[#8392a5]">Updated</Table.Head>
-						<Table.Head class="h-8 px-4 text-right"></Table.Head>
+						<Table.Head class="h-8 px-5 text-[11px] font-medium text-[#7d8794]">Name</Table.Head>
+						<Table.Head class="h-8 text-[11px] font-medium text-[#7d8794]">Mount path</Table.Head>
+						<Table.Head class="h-8 text-[11px] font-medium text-[#7d8794]">Updated</Table.Head>
+						<Table.Head class="h-8 px-5 text-right"></Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
 					{#each secrets as s (s.id)}
-						<Table.Row class="border-b border-[#202938] last:border-b-0 hover:bg-[#1a212e]">
-							<Table.Cell class="px-4 py-2.5 font-mono text-xs text-[#eaf0f6]">{s.name}</Table.Cell>
+						<Table.Row class="border-b border-[#22262d] last:border-b-0 hover:bg-[#1b1f25]">
+							<Table.Cell class="px-5 py-2.5 font-mono text-xs text-[#edf1f5]">{s.name}</Table.Cell>
 							<Table.Cell class="py-2.5 font-mono text-xs text-[#7ebae4]">
 								/run/deskix-secrets/{s.name}
 							</Table.Cell>
-							<Table.Cell class="py-2.5 font-mono text-[11px] text-[#8392a5]">
+							<Table.Cell class="py-2.5 font-mono text-[11px] text-[#7d8794]">
 								{formatTime(s.updated_at)}
 							</Table.Cell>
-							<Table.Cell class="px-4 py-2.5 text-right">
+							<Table.Cell class="px-5 py-2.5 text-right">
 								<Button
 									variant="ghost"
 									size="xs"
-									class="hover:text-[#df5a5a]"
+									class="hover:text-[#e05858]"
 									disabled={deletingId === s.id}
 									onclick={() => handleDelete(s)}
 								>
@@ -237,32 +237,32 @@
 	</section>
 
 	{#if inheritedRows.length > 0}
-		<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
-			<div class="border-b border-[#202938] bg-[#0f131a] px-4 py-2.5 text-xs font-semibold text-[#eaf0f6]">
+		<section>
+			<div class="border-b border-[#22262d] bg-[#101215] px-5 py-2 text-xs font-semibold text-[#edf1f5]">
 				Inherited secrets ({inheritedRows.length})
 			</div>
 			<Table.Root>
-				<Table.Header class="border-b border-[#202938] bg-[#0b0e13]">
+				<Table.Header class="border-b border-[#22262d] bg-[#090a0c]">
 					<Table.Row class="hover:bg-transparent">
-						<Table.Head class="h-8 px-4 text-[11px] font-medium text-[#8392a5]">Name</Table.Head>
-						<Table.Head class="h-8 text-[11px] font-medium text-[#8392a5]">Mount path</Table.Head>
-						<Table.Head class="h-8 px-4 text-[11px] font-medium text-[#8392a5]">Source</Table.Head>
+						<Table.Head class="h-8 px-5 text-[11px] font-medium text-[#7d8794]">Name</Table.Head>
+						<Table.Head class="h-8 text-[11px] font-medium text-[#7d8794]">Mount path</Table.Head>
+						<Table.Head class="h-8 px-5 text-[11px] font-medium text-[#7d8794]">Source</Table.Head>
 					</Table.Row>
 				</Table.Header>
 				<Table.Body>
 					{#each inheritedRows as s (s.id)}
-						<Table.Row class="border-b border-[#202938] last:border-b-0">
-							<Table.Cell class="px-4 py-2.5 font-mono text-xs text-[#8392a5]">{s.name}</Table.Cell>
-							<Table.Cell class="py-2.5 font-mono text-xs text-[#556477]">
+						<Table.Row class="border-b border-[#22262d] last:border-b-0">
+							<Table.Cell class="px-5 py-2.5 font-mono text-xs text-[#7d8794]">{s.name}</Table.Cell>
+							<Table.Cell class="py-2.5 font-mono text-xs text-[#515a66]">
 								/run/deskix-secrets/{s.name}
 							</Table.Cell>
-							<Table.Cell class="px-4 py-2.5">
+							<Table.Cell class="px-5 py-2.5">
 								{#if s.overridden}
-									<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
+									<span class="rounded-[2px] border border-[#4d3a1a] bg-[#1c160b] px-1.5 py-0.5 text-[10px] font-medium text-[#e0a038]">
 										Overridden
 									</span>
 								{:else}
-									<span class="inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 text-[10px] {s.source === 'org' ? 'border-[#2c4673] bg-[#0e192b] text-[#9eb5d9]' : 'border-[#2a4a73] bg-[#0f1f33] text-[#8fc4e8]'}">
+									<span class="inline-flex items-center gap-1 rounded-[2px] border px-1.5 py-0.5 text-[10px] {s.source === 'org' ? 'border-[#253c5e] bg-[#0e1724] text-[#9ab6dc]' : 'border-[#26466d] bg-[#101b29] text-[#8fc4e8]'}">
 										{s.source}
 									</span>
 								{/if}

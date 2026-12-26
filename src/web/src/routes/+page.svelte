@@ -15,6 +15,7 @@
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import { headerState } from '#lib/header.svelte.js';
 	import ArrowCounterClockwiseIcon from 'phosphor-svelte/lib/ArrowCounterClockwiseIcon';
 	import ArrowSquareOutIcon from 'phosphor-svelte/lib/ArrowSquareOutIcon';
 	import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
@@ -23,6 +24,7 @@
 	import type { GroupView, NodeView, OrgSettingsView, PendingBindingView } from '#lib/types.js';
 
 	const HISTORY_LIMIT = 24;
+	const headerOwner = Symbol('fleet-header');
 
 	let org = $state<OrgSettingsView | null>(null);
 	let nodes = $state<NodeView[]>([]);
@@ -180,111 +182,123 @@
 		}
 	}
 
+	$effect(() => {
+		headerState.set(headerOwner, {
+			crumbs: [{ label: 'Fleet', href: '/' }],
+			metrics: fleetMetrics,
+			actions: fleetActions
+		});
+	});
+
 	onMount(() => {
 		void refreshAll();
 		const timer = setInterval(() => void refreshAll(), 2000);
-		return () => clearInterval(timer);
+		return () => {
+			clearInterval(timer);
+			headerState.clear(headerOwner);
+		};
 	});
 </script>
 
+{#snippet fleetMetrics()}
+	<div class="flex items-center gap-3 text-[11px] text-[#7d8794]">
+		<span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+			<span class="h-1.5 w-1.5 rounded-full {onlineCount > 0 ? 'bg-[#34b87a]' : 'bg-[#4d5663]'}"></span>
+			<span>Online</span>
+			<span class="font-mono text-[#edf1f5]">{onlineCount}/{nodes.length}</span>
+		</span>
+		<span class="h-3 w-px bg-[#22262d]" aria-hidden="true"></span>
+		<span class="inline-flex items-center gap-1.5 whitespace-nowrap">
+			<span>Converged</span>
+			<span class="font-mono {nodes.length > 0 && convergencePct === 100 ? 'text-[#34b87a]' : 'text-[#edf1f5]'}">
+				{convergencePct}%
+			</span>
+		</span>
+		{#if syncingCount > 0}
+			<span class="h-3 w-px bg-[#22262d]" aria-hidden="true"></span>
+			<span class="inline-flex items-center gap-1.5 whitespace-nowrap text-[#e0a038]">
+				<span>Switching</span>
+				<span class="font-mono">{syncingCount}</span>
+			</span>
+		{/if}
+		{#if bindings.length > 0}
+			<span class="h-3 w-px bg-[#22262d]" aria-hidden="true"></span>
+			<span class="inline-flex items-center gap-1.5 whitespace-nowrap text-[#e0a038]">
+				<span>Bind queue</span>
+				<span class="font-mono">{bindings.length}</span>
+			</span>
+		{/if}
+	</div>
+{/snippet}
+
+{#snippet fleetActions()}
+	<div class="relative">
+		<MagnifyingGlassIcon size={13} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#515a66]" />
+		<input
+			bind:this={filterEl}
+			type="text"
+			bind:value={filterQuery}
+			placeholder="Filter nodes... (/)"
+			class="h-7 w-40 rounded-[2px] border border-[#323944] bg-[#060708] pr-2.5 pl-8 font-mono text-[11px] text-[#edf1f5] outline-none placeholder:font-sans placeholder:text-[#515a66] focus:border-[#7ebae4] sm:w-52"
+		/>
+	</div>
+{/snippet}
+
 <svelte:window onkeydown={onKeydown} />
 
-<div class="flex flex-1 flex-col">
-	<div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#202938] bg-[#0f131a]/70 px-5 py-2.5">
-		<div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
-			<h1 class="font-sans text-sm font-semibold text-[#eaf0f6]">Fleet</h1>
-			<div class="flex flex-wrap items-center gap-3 text-[11px] text-[#8392a5]">
-				<span class="inline-flex items-center gap-1.5">
-					<span class="h-1.5 w-1.5 rounded-full {onlineCount > 0 ? 'bg-[#38b27a]' : 'bg-[#4c5b6e]'}"></span>
-					<span>Online</span>
-					<span class="font-mono text-[#eaf0f6]">{onlineCount}/{nodes.length}</span>
-				</span>
-				<span class="h-3 w-px bg-[#202938]" aria-hidden="true"></span>
-				<span class="inline-flex items-center gap-1.5">
-					<span>Converged</span>
-					<span class="font-mono {nodes.length > 0 && convergencePct === 100 ? 'text-[#38b27a]' : 'text-[#eaf0f6]'}">
-						{convergencePct}%
-					</span>
-				</span>
-				{#if syncingCount > 0}
-					<span class="h-3 w-px bg-[#202938]" aria-hidden="true"></span>
-					<span class="inline-flex items-center gap-1.5 text-[#d99b38]">
-						<span>Switching</span>
-						<span class="font-mono">{syncingCount}</span>
-					</span>
-				{/if}
-				{#if bindings.length > 0}
-					<span class="h-3 w-px bg-[#202938]" aria-hidden="true"></span>
-					<span class="inline-flex items-center gap-1.5 text-[#d99b38]">
-						<span>Bind queue</span>
-						<span class="font-mono">{bindings.length}</span>
-					</span>
-				{/if}
-			</div>
-		</div>
-
-		<div class="relative">
-			<MagnifyingGlassIcon size={13} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#556477]" />
-			<input
-				bind:this={filterEl}
-				type="text"
-				bind:value={filterQuery}
-				placeholder="Filter nodes... (/)"
-				class="h-7 w-56 rounded-[3px] border border-[#2c394d] bg-[#080a0e] pr-2.5 pl-8 font-mono text-[11px] text-[#eaf0f6] outline-none placeholder:font-sans placeholder:text-[#556477] focus:border-[#7ebae4]"
-			/>
-		</div>
-	</div>
-
+<div class="flex min-w-0 flex-1 flex-col">
 	{#if errorMsg}
-		<div class="border-b border-[#59262c] bg-[#221114] px-5 py-2 text-xs text-[#df5a5a]">
+		<div class="border-b border-[#522328] bg-[#1f1012] px-5 py-2 text-xs text-[#e05858]">
 			{errorMsg}
 		</div>
 	{/if}
 
 	<div class="flex-1 space-y-4 p-5">
 		{#if bindings.length > 0}
-			<section class="overflow-hidden rounded-[4px] border border-[#543f1c] bg-[#1a150c]">
-				<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#543f1c]/70 px-4 py-2 text-xs">
-					<span class="inline-flex items-center gap-2 font-medium text-[#d99b38]">
-						<span class="h-1.5 w-1.5 rounded-full bg-[#d99b38]"></span>
-						Bind requests ({bindings.length})
-					</span>
-					<span class="text-[11px] text-[#8392a5]">Verify 6-digit code before approving</span>
-				</div>
+			<section class="instrument-frame instrument-active rounded-[3px] border border-[#4d3a1a] bg-[#15181c]">
+				<div class="overflow-hidden rounded-[2px]">
+					<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#4d3a1a] bg-[#1c160b] px-4 py-2 text-xs">
+						<span class="inline-flex items-center gap-2 font-medium text-[#e0a038]">
+							<span class="h-1.5 w-1.5 rounded-full bg-[#e0a038]"></span>
+							Bind requests ({bindings.length})
+						</span>
+						<span class="text-[11px] text-[#7d8794]">Verify 6-digit code before approving</span>
+					</div>
 
-				<div class="divide-y divide-[#543f1c]/50">
-					{#each bindings as b (b.id)}
-						<div class="flex flex-col justify-between gap-3 bg-[#141923]/80 px-4 py-3 sm:flex-row sm:items-center">
-							<div class="flex flex-wrap items-center gap-4">
-								<code class="rounded-[3px] border border-[#543f1c] bg-[#080a0e] px-3 py-1 font-mono text-base font-semibold tracking-[0.22em] text-[#d99b38]">
-									{formatBindCode(b.bind_code)}
-								</code>
-								<div class="space-y-0.5">
-									<div class="font-mono text-xs font-medium text-[#eaf0f6]">{b.hostname}</div>
-									<div class="font-mono text-[11px] text-[#8392a5]">
-										{b.hardware.os_version} / {b.hardware.arch} / {b.hardware.cpu_cores}c / {Math.round(b.hardware.total_ram_mb / 1024)}G
+					<div class="divide-y divide-[#22262d]">
+						{#each bindings as b (b.id)}
+							<div class="flex flex-col justify-between gap-3 bg-[#15181c] px-4 py-3 sm:flex-row sm:items-center">
+								<div class="flex flex-wrap items-center gap-4">
+									<code class="rounded-[2px] border border-[#4d3a1a] bg-[#060708] px-3 py-1 font-mono text-base font-semibold tracking-[0.22em] text-[#e0a038]">
+										{formatBindCode(b.bind_code)}
+									</code>
+									<div class="space-y-0.5">
+										<div class="font-mono text-xs font-medium text-[#edf1f5]">{b.hostname}</div>
+										<div class="font-mono text-[11px] text-[#7d8794]">
+											{b.hardware.os_version} / {b.hardware.arch} / {b.hardware.cpu_cores}c / {Math.round(b.hardware.total_ram_mb / 1024)}G
+										</div>
 									</div>
 								</div>
-							</div>
 
-							<div class="flex flex-wrap items-center gap-2">
-								<select
-									bind:value={selectedGroupByBind[b.id]}
-									class="h-7 rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
-								>
-									{#each groups as g (g.id)}
-										<option value={g.id}>{g.name}</option>
-									{/each}
-								</select>
-								<Button size="sm" disabled={busyIds[b.id]} onclick={() => handleApprove(b.id)}>
-									Approve
-								</Button>
-								<Button size="sm" variant="ghost" disabled={busyIds[b.id]} onclick={() => handleReject(b.id)}>
-									Reject
-								</Button>
+								<div class="flex flex-wrap items-center gap-2">
+									<select
+										bind:value={selectedGroupByBind[b.id]}
+										class="h-7 rounded-[2px] border border-[#323944] bg-[#060708] px-2.5 text-xs text-[#edf1f5] outline-none focus:border-[#7ebae4]"
+									>
+										{#each groups as g (g.id)}
+											<option value={g.id}>{g.name}</option>
+										{/each}
+									</select>
+									<Button size="sm" disabled={busyIds[b.id]} onclick={() => handleApprove(b.id)}>
+										Approve
+									</Button>
+									<Button size="sm" variant="outline" disabled={busyIds[b.id]} onclick={() => handleReject(b.id)}>
+										Reject
+									</Button>
+								</div>
 							</div>
-						</div>
-					{/each}
+						{/each}
+					</div>
 				</div>
 			</section>
 		{/if}
@@ -298,27 +312,29 @@
 		/>
 
 		{#if nodes.length === 0}
-			<div class="rounded-[4px] border border-dashed border-[#2c394d] bg-[#0f131a] py-16 text-center">
-				<div class="text-sm font-medium text-[#8392a5]">No nodes bound</div>
-				<div class="mt-1 text-xs text-[#556477]">
-					Run <code class="font-mono text-[#8392a5]">deskix bind &lt;server-url&gt;</code> on a NixOS host.
+			<div class="rounded-[3px] border border-dashed border-[#323944] bg-[#101215] py-16 text-center">
+				<div class="text-sm font-medium text-[#7d8794]">No nodes bound</div>
+				<div class="mt-1 text-xs text-[#515a66]">
+					Run <code class="font-mono text-[#7ebae4]">deskix bind &lt;server-url&gt;</code> on a NixOS host.
 				</div>
 			</div>
 		{:else if filteredNodes.length === 0}
-			<div class="rounded-[4px] border border-[#202938] bg-[#141923] py-14 text-center text-xs text-[#8392a5]">
+			<div class="rounded-[3px] border border-[#22262d] bg-[#15181c] py-14 text-center text-xs text-[#7d8794]">
 				No nodes match "{filterQuery}".
 			</div>
 		{:else}
-			<div class="grid items-start gap-4 {selectedNode ? 'xl:grid-cols-[1fr_360px]' : ''}">
-				<div class="overflow-x-auto rounded-[4px] border border-[#202938] bg-[#141923]">
+			<div class="grid items-start gap-4 {selectedNode ? 'lg:grid-cols-[minmax(0,1fr)_340px]' : ''}">
+				<div class="min-w-0 overflow-x-auto rounded-[3px] border border-[#22262d] bg-[#15181c]">
 					<Table.Root>
-						<Table.Header class="border-b border-[#202938] bg-[#0f131a]">
+						<Table.Header class="border-b border-[#22262d] bg-[#101215]">
 							<Table.Row class="hover:bg-transparent">
-								<Table.Head class="h-9 px-4 text-[11px] font-medium text-[#8392a5]">Node</Table.Head>
-								<Table.Head class="h-9 text-[11px] font-medium text-[#8392a5]">Lineage</Table.Head>
-								<Table.Head class="h-9 text-[11px] font-medium text-[#8392a5]">Closure state</Table.Head>
-								<Table.Head class="h-9 text-[11px] font-medium text-[#8392a5]">Telemetry</Table.Head>
-								<Table.Head class="h-9 px-4 text-right text-[11px] font-medium text-[#8392a5]">Actions</Table.Head>
+								<Table.Head class="h-9 px-4 text-[11px] font-medium text-[#7d8794]">Node</Table.Head>
+								<Table.Head class="h-9 text-[11px] font-medium text-[#7d8794]">Group</Table.Head>
+								<Table.Head class="h-9 text-[11px] font-medium text-[#7d8794]">Closure state</Table.Head>
+								{#if !selectedNode}
+									<Table.Head class="h-9 text-[11px] font-medium text-[#7d8794]">Telemetry</Table.Head>
+								{/if}
+								<Table.Head class="h-9 px-4 text-right text-[11px] font-medium text-[#7d8794]">Actions</Table.Head>
 							</Table.Row>
 						</Table.Header>
 						<Table.Body>
@@ -335,33 +351,33 @@
 								{@const cpuHist = telemetryHistory[node.id]?.cpu ?? [cpuPct]}
 								<Table.Row
 									onclick={() => selectNode(node.id)}
-									class="cursor-pointer border-b border-[#202938] border-l-2 last:border-b-0 {isSelected
-										? 'border-l-[#7ebae4] bg-[#132338]/70 hover:bg-[#132338]/85'
-										: 'border-l-transparent hover:bg-[#1a212e]'}"
+									class="cursor-pointer border-b border-[#22262d] border-l-2 last:border-b-0 {isSelected
+										? 'border-l-[#7ebae4] bg-[#101b29] hover:bg-[#152438]'
+										: 'border-l-transparent hover:bg-[#1b1f25]'}"
 								>
 									<Table.Cell class="px-4 py-3">
 										<div class="flex items-start gap-2.5">
 											<span
-												class="mt-1.5 h-2 w-2 shrink-0 rounded-full {isSyncing
-													? 'bg-[#d99b38]'
+												class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full {isSyncing
+													? 'bg-[#e0a038]'
 													: node.status === 'online'
-														? 'bg-[#38b27a]'
-														: 'bg-[#4c5b6e]'}"
+														? 'bg-[#34b87a]'
+														: 'bg-[#4d5663]'}"
 											></span>
 											<div class="space-y-0.5">
 												<div class="flex items-center gap-2">
 													<a
 														href="/nodes/{node.id}"
 														onclick={(e) => e.stopPropagation()}
-														class="font-mono text-xs font-medium text-[#eaf0f6] hover:text-[#7ebae4]"
+														class="font-mono text-xs font-medium text-[#edf1f5] hover:text-[#7ebae4]"
 													>
 														{node.hostname}
 													</a>
-													<span class="text-[10px] {node.status === 'online' ? 'text-[#38b27a]' : 'text-[#8392a5]'}">
+													<span class="font-mono text-[10px] {node.status === 'online' ? 'text-[#34b87a]' : 'text-[#7d8794]'}">
 														{node.status}
 													</span>
 												</div>
-												<div class="font-mono text-[10px] text-[#556477]">
+												<div class="font-mono text-[10px] text-[#515a66]">
 													{node.hardware.os_version} / {node.hardware.cpu_cores}c / up {formatUptime(node.telemetry.uptime_secs)}
 												</div>
 											</div>
@@ -372,7 +388,7 @@
 										<a
 											href="/groups/{node.group_id}"
 											onclick={(e) => e.stopPropagation()}
-											class="rounded-[3px] border border-[#2a4a73] bg-[#132338] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4] hover:bg-[#182e4a]"
+											class="rounded-[2px] border border-[#26466d] bg-[#101b29] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4] hover:bg-[#152438]"
 										>
 											{node.group_id}
 										</a>
@@ -381,33 +397,33 @@
 									<Table.Cell class="py-3">
 										<div class="flex flex-wrap items-center gap-1.5">
 											{#if isSyncing}
-												<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
+												<span class="rounded-[2px] border border-[#4d3a1a] bg-[#1c160b] px-1.5 py-0.5 text-[10px] font-medium text-[#e0a038]">
 													Switching
 												</span>
 												<code
 													title={activeGen}
-													class="rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0.5 font-mono text-[10px] text-[#8392a5]"
+													class="rounded-[2px] border border-[#22262d] bg-[#060708] px-1.5 py-0.5 font-mono text-[10px] text-[#7d8794]"
 												>
 													{shortGen(activeGen)}
 												</code>
-												<span class="font-mono text-[10px] text-[#d99b38]">-&gt;</span>
+												<span class="font-mono text-[10px] text-[#e0a038]">-&gt;</span>
 												<code
 													title={node.desired_store_path}
-													class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 font-mono text-[10px] text-[#d99b38]"
+													class="rounded-[2px] border border-[#4d3a1a] bg-[#1c160b] px-1.5 py-0.5 font-mono text-[10px] text-[#e0a038]"
 												>
 													{shortGen(node.desired_store_path)}
 												</code>
 											{:else if isUnmanaged}
-												<span class="rounded-[3px] border border-[#202938] bg-[#0f131a] px-1.5 py-0.5 text-[10px] font-medium text-[#8392a5]">
+												<span class="rounded-[2px] border border-[#22262d] bg-[#101215] px-1.5 py-0.5 text-[10px] font-medium text-[#7d8794]">
 													Unmanaged
 												</span>
 											{:else}
-												<span class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-1.5 py-0.5 text-[10px] font-medium text-[#38b27a]">
+												<span class="rounded-[2px] border border-[#1c4532] bg-[#0c1c15] px-1.5 py-0.5 text-[10px] font-medium text-[#34b87a]">
 													Synced
 												</span>
 												<code
 													title={activeGen}
-													class="rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0.5 font-mono text-[10px] text-[#7ebae4]"
+													class="rounded-[2px] border border-[#22262d] bg-[#060708] px-1.5 py-0.5 font-mono text-[10px] text-[#7ebae4]"
 												>
 													{shortGen(activeGen)}
 												</code>
@@ -415,35 +431,37 @@
 										</div>
 									</Table.Cell>
 
-									<Table.Cell class="py-3">
-										<div class="flex items-center gap-4 font-mono text-[10px]">
-											<div class="flex items-center gap-2">
-												<Sparkline values={cpuHist} width={52} height={18} label="CPU" />
-												<div class="w-8 text-right">
-													<div class="text-[9px] text-[#556477]">CPU</div>
-													<div class={cpuPct >= 95 ? 'text-[#df5a5a]' : cpuPct >= 85 ? 'text-[#d99b38]' : 'text-[#c2cedb]'}>{cpuPct}%</div>
+									{#if !selectedNode}
+										<Table.Cell class="py-3">
+											<div class="flex items-center gap-4 font-mono text-[10px]">
+												<div class="flex items-center gap-2">
+													<Sparkline values={cpuHist} width={52} height={18} label="CPU" />
+													<div class="w-8 text-right">
+														<div class="text-[9px] text-[#515a66]">CPU</div>
+														<div class={cpuPct >= 95 ? 'text-[#e05858]' : cpuPct >= 85 ? 'text-[#e0a038]' : 'text-[#bcc4ce]'}>{cpuPct}%</div>
+													</div>
+												</div>
+
+												<div class="space-y-1">
+													<div class="flex items-center justify-between gap-2">
+														<span class="text-[#515a66]">RAM</span>
+														<span class={ramPct >= 95 ? 'text-[#e05858]' : ramPct >= 85 ? 'text-[#e0a038]' : 'text-[#bcc4ce]'}>{ramPct}%</span>
+													</div>
+													<MeterBar percent={ramPct} warnAt={85} dangerAt={95} widthClass="w-11" />
+												</div>
+
+												<div class="space-y-1">
+													<div class="flex items-center justify-between gap-2">
+														<span class="text-[#515a66]">DSK</span>
+														<span class={diskPct >= 85 ? 'text-[#e05858]' : diskPct >= 75 ? 'text-[#e0a038]' : 'text-[#bcc4ce]'}>{diskPct}%</span>
+													</div>
+													<MeterBar percent={diskPct} warnAt={75} dangerAt={85} widthClass="w-11" />
 												</div>
 											</div>
+										</Table.Cell>
+									{/if}
 
-											<div class="space-y-1">
-												<div class="flex items-center justify-between gap-2">
-													<span class="text-[#556477]">RAM</span>
-													<span class={ramPct >= 95 ? 'text-[#df5a5a]' : ramPct >= 85 ? 'text-[#d99b38]' : 'text-[#c2cedb]'}>{ramPct}%</span>
-												</div>
-												<MeterBar percent={ramPct} warnAt={85} dangerAt={95} widthClass="w-11" />
-											</div>
-
-											<div class="space-y-1">
-												<div class="flex items-center justify-between gap-2">
-													<span class="text-[#556477]">DSK</span>
-													<span class={diskPct >= 85 ? 'text-[#df5a5a]' : diskPct >= 75 ? 'text-[#d99b38]' : 'text-[#c2cedb]'}>{diskPct}%</span>
-												</div>
-												<MeterBar percent={diskPct} warnAt={75} dangerAt={85} widthClass="w-11" />
-											</div>
-										</div>
-									</Table.Cell>
-
-									<Table.Cell class="px-4 py-3 text-right">
+									<Table.Cell class="px-4 py-3 text-right whitespace-nowrap">
 										<div class="flex items-center justify-end gap-1.5">
 											<Button
 												size="xs"
@@ -453,7 +471,7 @@
 													selectNode(node.id);
 												}}
 											>
-												{isSelected ? 'Inspecting' : 'Inspect'}
+												{isSelected ? 'Close' : 'Inspect'}
 											</Button>
 											<Button
 												href="/nodes/{node.id}"
@@ -480,17 +498,17 @@
 						Boolean(selectedNode.desired_store_path) &&
 						selectedNode.desired_store_path !== selectedNode.current_store_path}
 					{@const sHist = telemetryHistory[selectedNode.id] ?? { cpu: [sCpu], ram: [sRam] }}
-					<aside class="flex flex-col overflow-hidden rounded-[4px] border border-[#2c394d] bg-[#141923]">
-						<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2.5">
+					<aside class="flex min-w-0 flex-col overflow-hidden rounded-[3px] border border-[#323944] bg-[#15181c]">
+						<div class="flex items-center justify-between border-b border-[#22262d] bg-[#101215] px-4 py-2.5">
 							<div class="flex min-w-0 items-center gap-2">
 								<span
-									class="h-2 w-2 shrink-0 rounded-full {sSwitching
-										? 'bg-[#d99b38]'
+									class="h-1.5 w-1.5 shrink-0 rounded-full {sSwitching
+										? 'bg-[#e0a038]'
 										: selectedNode.status === 'online'
-											? 'bg-[#38b27a]'
-											: 'bg-[#4c5b6e]'}"
+											? 'bg-[#34b87a]'
+											: 'bg-[#4d5663]'}"
 								></span>
-								<span class="truncate font-mono text-xs font-semibold text-[#eaf0f6]">
+								<span class="truncate font-mono text-xs font-semibold text-[#edf1f5]">
 									{selectedNode.hostname}
 								</span>
 							</div>
@@ -505,83 +523,83 @@
 						</div>
 
 						{#if inspectorNotice}
-							<div class="border-b border-[#1f4b37] bg-[#0c1f17] px-4 py-2 text-[11px] text-[#38b27a]">
+							<div class="border-b border-[#1c4532] bg-[#0c1c15] px-4 py-2 text-[11px] text-[#34b87a]">
 								{inspectorNotice}
 							</div>
 						{/if}
 
-						<div class="space-y-4 p-4">
-							<div class="grid grid-cols-2 gap-3">
-								<div class="space-y-1.5 rounded-[3px] border border-[#202938] bg-[#080a0e] p-2.5">
+						<div class="divide-y divide-[#22262d]">
+							<div class="grid grid-cols-2 divide-x divide-[#22262d] bg-[#060708]">
+								<div class="space-y-1.5 p-3">
 									<div class="flex items-center justify-between text-[10px]">
-										<span class="text-[#8392a5]">CPU</span>
-										<span class="font-mono {sCpu >= 95 ? 'text-[#df5a5a]' : sCpu >= 85 ? 'text-[#d99b38]' : 'text-[#eaf0f6]'}">
+										<span class="text-[#7d8794]">CPU</span>
+										<span class="font-mono {sCpu >= 95 ? 'text-[#e05858]' : sCpu >= 85 ? 'text-[#e0a038]' : 'text-[#edf1f5]'}">
 											{selectedNode.telemetry.cpu_percent.toFixed(1)}%
 										</span>
 									</div>
-									<Sparkline values={sHist.cpu} width={132} height={28} label="CPU" />
+									<Sparkline values={sHist.cpu} width={132} height={26} label="CPU" />
 								</div>
 
-								<div class="space-y-1.5 rounded-[3px] border border-[#202938] bg-[#080a0e] p-2.5">
+								<div class="space-y-1.5 p-3">
 									<div class="flex items-center justify-between text-[10px]">
-										<span class="text-[#8392a5]">RAM</span>
-										<span class="font-mono {sRam >= 95 ? 'text-[#df5a5a]' : sRam >= 85 ? 'text-[#d99b38]' : 'text-[#eaf0f6]'}">
+										<span class="text-[#7d8794]">RAM</span>
+										<span class="font-mono {sRam >= 95 ? 'text-[#e05858]' : sRam >= 85 ? 'text-[#e0a038]' : 'text-[#edf1f5]'}">
 											{sRam}%
 										</span>
 									</div>
-									<Sparkline values={sHist.ram} width={132} height={28} label="RAM" />
+									<Sparkline values={sHist.ram} width={132} height={26} label="RAM" />
 								</div>
 							</div>
 
-							<div class="space-y-1.5">
+							<div class="space-y-1.5 px-4 py-3">
 								<div class="flex items-center justify-between text-[11px]">
-									<span class="text-[#8392a5]">Disk</span>
-									<span class="font-mono text-[#c2cedb]">
+									<span class="text-[#7d8794]">Disk</span>
+									<span class="font-mono text-[#bcc4ce]">
 										{selectedNode.telemetry.disk_used_gb.toFixed(1)}/{selectedNode.telemetry.disk_total_gb.toFixed(1)} GB ({sDisk}%)
 									</span>
 								</div>
 								<MeterBar percent={sDisk} warnAt={75} dangerAt={85} widthClass="w-full" />
 							</div>
 
-							<dl class="divide-y divide-[#202938] rounded-[3px] border border-[#202938] bg-[#0f131a] text-[11px]">
-								<div class="flex items-center justify-between gap-2 px-3 py-2">
-									<dt class="text-[#8392a5]">Group</dt>
+							<dl class="divide-y divide-[#22262d] text-[11px]">
+								<div class="flex items-center justify-between gap-2 px-4 py-2">
+									<dt class="text-[#7d8794]">Group</dt>
 									<dd>
 										<a href="/groups/{selectedNode.group_id}" class="font-mono text-[#7ebae4] hover:underline">
 											{selectedNode.group_id}
 										</a>
 									</dd>
 								</div>
-								<div class="flex items-center justify-between gap-2 px-3 py-2">
-									<dt class="text-[#8392a5]">Running</dt>
-									<dd class="truncate font-mono text-[#eaf0f6]" title={sActive}>
+								<div class="flex items-center justify-between gap-2 px-4 py-2">
+									<dt class="text-[#7d8794]">Running</dt>
+									<dd class="truncate font-mono text-[#edf1f5]" title={sActive}>
 										{shortGen(sActive)}
 									</dd>
 								</div>
 								{#if sSwitching}
-									<div class="flex items-center justify-between gap-2 px-3 py-2">
-										<dt class="text-[#d99b38]">Desired</dt>
-										<dd class="truncate font-mono text-[#d99b38]" title={selectedNode.desired_store_path}>
+									<div class="flex items-center justify-between gap-2 px-4 py-2">
+										<dt class="text-[#e0a038]">Desired</dt>
+										<dd class="truncate font-mono text-[#e0a038]" title={selectedNode.desired_store_path}>
 											{shortGen(selectedNode.desired_store_path)}
 										</dd>
 									</div>
 								{/if}
-								<div class="flex items-center justify-between gap-2 px-3 py-2">
-									<dt class="text-[#8392a5]">Hardware</dt>
-									<dd class="truncate font-mono text-[#c2cedb]">
+								<div class="flex items-center justify-between gap-2 px-4 py-2">
+									<dt class="text-[#7d8794]">Hardware</dt>
+									<dd class="truncate font-mono text-[#bcc4ce]">
 										{selectedNode.hardware.arch} / {selectedNode.hardware.cpu_cores}c / {selectedNode.hardware.total_ram_mb} MB
 									</dd>
 								</div>
-								<div class="flex items-center justify-between gap-2 px-3 py-2">
-									<dt class="text-[#8392a5]">OS / uptime</dt>
-									<dd class="truncate font-mono text-[#c2cedb]">
+								<div class="flex items-center justify-between gap-2 px-4 py-2">
+									<dt class="text-[#7d8794]">OS / uptime</dt>
+									<dd class="truncate font-mono text-[#bcc4ce]">
 										{selectedNode.hardware.os_version} / {formatUptime(selectedNode.telemetry.uptime_secs)}
 									</dd>
 								</div>
 							</dl>
 						</div>
 
-						<div class="flex flex-wrap items-center gap-2 border-t border-[#202938] bg-[#0f131a] px-4 py-3">
+						<div class="flex flex-wrap items-center gap-2 border-t border-[#22262d] bg-[#101215] px-4 py-3">
 							<Button href="/nodes/{selectedNode.id}" size="sm" class="flex-1">
 								<ArrowSquareOutIcon size={13} />
 								<span>Open full config</span>
@@ -596,9 +614,8 @@
 								<span>Rollback</span>
 							</Button>
 							<Button
-								variant="ghost"
+								variant="destructive"
 								size="sm"
-								class="hover:text-[#df5a5a]"
 								disabled={busyIds[selectedNode.id]}
 								onclick={() => void handleUnbind(selectedNode)}
 							>

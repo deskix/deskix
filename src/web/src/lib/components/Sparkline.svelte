@@ -24,7 +24,7 @@
 	const safeMax = $derived(max > 0 ? max : 100);
 	const latest = $derived(values.length > 0 ? values[values.length - 1] : 0);
 	const strokeColor = $derived(
-		latest >= dangerAt ? '#df5a5a' : latest >= warnAt ? '#d99b38' : '#7ebae4'
+		latest >= dangerAt ? '#e05858' : latest >= warnAt ? '#e0a038' : '#7ebae4'
 	);
 
 	function mapY(val: number): number {
@@ -75,7 +75,7 @@
 		y1={height / 2}
 		x2={width}
 		y2={height / 2}
-		stroke="#202938"
+		stroke="#22262d"
 		stroke-width="1"
 		stroke-dasharray={values.length === 0 ? '2 3' : undefined}
 		opacity="0.7"

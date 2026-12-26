@@ -21,10 +21,12 @@
 	import SecretsVault from '#lib/components/SecretsVault.svelte';
 	import Sparkline from '#lib/components/Sparkline.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { headerState } from '#lib/header.svelte.js';
 	import ArrowCounterClockwiseIcon from 'phosphor-svelte/lib/ArrowCounterClockwiseIcon';
-	import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
+	import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
 	import ClockCounterClockwiseIcon from 'phosphor-svelte/lib/ClockCounterClockwiseIcon';
 	import CodeIcon from 'phosphor-svelte/lib/CodeIcon';
+	import CopyIcon from 'phosphor-svelte/lib/CopyIcon';
 	import HardDrivesIcon from 'phosphor-svelte/lib/HardDrivesIcon';
 	import KeyIcon from 'phosphor-svelte/lib/KeyIcon';
 	import SlidersHorizontalIcon from 'phosphor-svelte/lib/SlidersHorizontalIcon';
@@ -45,6 +47,7 @@
 		Policy
 	} from '#lib/types.js';
 
+	const headerOwner = Symbol('node-detail-header');
 	const nodeId = $derived(page.params.id ?? '');
 
 	let org = $state<OrgSettingsView | null>(null);
@@ -56,6 +59,7 @@
 
 	const effectiveParentPolicy = $derived(mergePolicies(org?.policy ?? {}, group?.policy ?? {}));
 	const effectiveChannel = $derived(group?.channel || org?.channel || 'nixos-26.05');
+	const latestGen = $derived(generations[0] ?? null);
 
 	let savedPolicy = $state<Policy>({});
 	let draftPolicy = $state<Policy>({});
@@ -67,6 +71,7 @@
 	let draftGroupId = $state('');
 	let cpuHistory = $state<number[]>([]);
 	let ramHistory = $state<number[]>([]);
+	let copiedUuid = $state(false);
 	const HISTORY_LIMIT = 24;
 
 	function pushTelemetrySample(cpuPctVal: number, ramPctVal: number) {
@@ -111,6 +116,10 @@
 			savedCustomNix !== draftCustomNix ||
 			savedHardwareNix !== draftHardwareNix ||
 			savedGroupId !== draftGroupId
+	);
+
+	const isSwitchingHeader = $derived(
+		Boolean(node?.desired_store_path) && node?.desired_store_path !== node?.current_store_path
 	);
 
 	function filterRelevantGenerations(all: GenerationView[], nId: string, gId: string): GenerationView[] {
@@ -280,17 +289,16 @@
 		draftPolicy = next;
 	}
 
-	function addFlatpak(id: string) {
-		const next = clonePolicy(draftPolicy);
-		next.flatpaks = next.flatpaks ?? [];
-		if (!next.flatpaks.includes(id)) next.flatpaks.push(id);
-		draftPolicy = next;
-	}
-
-	function removeFlatpak(id: string) {
-		const next = clonePolicy(draftPolicy);
-		next.flatpaks = (next.flatpaks ?? []).filter((a) => a !== id);
-		draftPolicy = next;
+	async function copyUuid(id: string) {
+		try {
+			await navigator.clipboard.writeText(id);
+			copiedUuid = true;
+			setTimeout(() => {
+				copiedUuid = false;
+			}, 1500);
+		} catch {
+			// clipboard unavailable
+		}
 	}
 
 	function onGlobalKeydown(e: KeyboardEvent) {
@@ -309,22 +317,68 @@
 		}
 	});
 
+	$effect(() => {
+		headerState.set(headerOwner, {
+			crumbs: [
+				{ label: 'Fleet', href: '/' },
+				{ label: node?.hostname || '...', mono: true }
+			],
+			statusDot: node
+				? isSwitchingHeader
+					? 'switching'
+					: node.status === 'online'
+						? 'online'
+						: 'offline'
+				: null,
+			statusText: node ? (isSwitchingHeader ? 'switching' : node.status) : '',
+			dirty: isDirty,
+			actions: node ? nodeActions : null
+		});
+	});
+
 	onMount(() => {
+		const mq = window.matchMedia('(min-width: 1280px)');
+		const handleMq = () => {
+			if (mq.matches && activeTab === 'generations') {
+				activeTab = 'policy';
+			}
+		};
+		handleMq();
+		mq.addEventListener('change', handleMq);
+
 		const timer = setInterval(() => void pollTelemetryOnly(), 3000);
 		return () => {
 			clearInterval(timer);
+			mq.removeEventListener('change', handleMq);
 			if (noticeTimer) clearTimeout(noticeTimer);
+			headerState.clear(headerOwner);
 		};
 	});
 </script>
 
+{#snippet nodeActions()}
+	<Button variant="outline" size="xs" disabled={rollingBack} onclick={handleRollback}>
+		<ArrowCounterClockwiseIcon size={12} />
+		<span>Rollback</span>
+	</Button>
+	<Button variant="outline" size="xs" disabled={saving || !isDirty} onclick={handleSave}>
+		{saving ? 'Saving...' : 'Save'}
+	</Button>
+	<Button variant="outline" size="xs" onclick={() => (showDryRun = true)}>
+		Dry run
+	</Button>
+	<Button size="xs" onclick={() => (showDryRun = true)}>
+		Build
+	</Button>
+{/snippet}
+
 <svelte:window onkeydown={onGlobalKeydown} />
 
-<div class="flex flex-1 flex-col">
+<div class="flex min-w-0 flex-1 flex-col">
 	{#if loading}
-		<div class="py-16 text-center text-xs text-[#869ab2]">Loading...</div>
+		<div class="py-16 text-center text-xs text-[#7d8794]">Loading...</div>
 	{:else if !node}
-		<div class="border-b border-[#55252b] bg-[#241215] px-5 py-4 text-xs text-[#df5a5a]">
+		<div class="border-b border-[#522328] bg-[#1f1012] px-5 py-4 text-xs text-[#e05858]">
 			{errorMsg ?? 'Node not found.'}
 		</div>
 	{:else}
@@ -339,119 +393,76 @@
 			Boolean(node.desired_store_path) &&
 			node.desired_store_path !== node.current_store_path}
 
-		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#202938] bg-[#0f131a]/70 px-5 py-2.5">
-			<div class="flex flex-wrap items-center gap-2.5">
-				<span class="h-2 w-2 rounded-full {isSwitching ? 'bg-[#d99b38]' : node.status === 'online' ? 'bg-[#38b27a]' : 'bg-[#4c5b6e]'}"></span>
-				<h1 class="font-mono text-sm font-semibold text-[#eaf0f6]">
-					{node.hostname}
-				</h1>
-				<span class="text-[11px] {node.status === 'online' ? 'text-[#38b27a]' : 'text-[#8392a5]'}">
-					{node.status}
-				</span>
-				{#if isDirty}
-					<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
-						Unsaved
-					</span>
-				{/if}
-			</div>
-
-			<div class="flex flex-wrap items-center gap-2">
-				<Button variant="outline" size="xs" disabled={rollingBack} onclick={handleRollback}>
-					<ArrowCounterClockwiseIcon size={12} />
-					<span>Rollback</span>
-				</Button>
-				<Button variant="outline" size="xs" disabled={saving || !isDirty} onclick={handleSave}>
-					{saving ? 'Saving...' : 'Save'}
-				</Button>
-				<Button variant="outline" size="xs" onclick={() => (showDryRun = true)}>
-					Dry run
-				</Button>
-				<Button size="xs" onclick={() => (showDryRun = true)}>
-					Build
-				</Button>
-			</div>
-		</div>
-
-		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#202938] bg-[#0f131a] px-5 py-2">
-			<div class="flex flex-wrap items-center gap-2 text-xs">
-				<a
-					href="/org"
-					class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2a4a73] bg-[#141923] px-2 py-0.5 text-[11px] font-medium text-[#c2cedb] hover:border-[#5277c3] hover:text-[#eaf0f6]"
-				>
-					<span class="h-1.5 w-1.5 rounded-full bg-[#5277c3]"></span>
-					<span>{org?.name || 'Organization'}</span>
+		<div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#22262d] bg-[#101215] px-5 py-2">
+			<div class="flex min-w-0 flex-wrap items-center gap-1.5 font-mono text-[11px]">
+				<a href="/org" class="text-[#7d8794] hover:text-[#7ebae4]">
+					{org?.name || 'Organization'}
 				</a>
-				<CaretRightIcon size={12} class="text-[#556477]" />
-				<a
-					href="/groups/{node.group_id}"
-					class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2a4a73] bg-[#132338] px-2 py-0.5 font-mono text-[11px] text-[#7ebae4] hover:bg-[#182e4a]"
-				>
-					<span class="h-1.5 w-1.5 rounded-full bg-[#7ebae4]"></span>
-					<span>{group?.name || node.group_id}</span>
+				<span class="text-[#515a66]">/</span>
+				<a href="/groups/{node.group_id}" class="text-[#7d8794] hover:text-[#7ebae4]">
+					{group?.name || node.group_id}
 				</a>
-				<CaretRightIcon size={12} class="text-[#556477]" />
+				<span class="text-[#515a66]">/</span>
 				{#if isSwitching}
-					<code class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-2 py-0.5 font-mono text-[11px] text-[#d99b38]" title={node.desired_store_path}>
+					<span class="truncate text-[#e0a038]" title={node.desired_store_path}>
 						{shortGen(activeGen)} -&gt; {shortGen(node.desired_store_path)}
-					</code>
+					</span>
 				{:else if isUnmanaged}
-					<code class="rounded-[3px] border border-[#202938] bg-[#080a0e] px-2 py-0.5 font-mono text-[11px] text-[#8392a5]">
-						Unmanaged
-					</code>
+					<span class="text-[#7d8794]">unmanaged</span>
 				{:else}
-					<code class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-2 py-0.5 font-mono text-[11px] text-[#38b27a]" title={activeGen}>
+					<span class="truncate text-[#7ebae4]" title={activeGen}>
 						{shortGen(activeGen)}
-					</code>
+					</span>
 				{/if}
 			</div>
 
 			<div class="flex flex-wrap items-center gap-5 font-mono text-[11px]">
 				<div class="flex items-center gap-2">
-					<Sparkline values={cpuHistory} width={64} height={20} label="CPU" />
+					<Sparkline values={cpuHistory} width={60} height={18} label="CPU" />
 					<div>
-						<span class="text-[#8392a5]">CPU </span>
-						<span class={cpuPct >= 95 ? 'text-[#df5a5a]' : cpuPct >= 85 ? 'text-[#d99b38]' : 'text-[#eaf0f6]'}>
+						<span class="text-[#7d8794]">CPU </span>
+						<span class={cpuPct >= 95 ? 'text-[#e05858]' : cpuPct >= 85 ? 'text-[#e0a038]' : 'text-[#edf1f5]'}>
 							{node.telemetry.cpu_percent.toFixed(1)}%
 						</span>
 					</div>
 				</div>
 
 				<div class="flex items-center gap-2">
-					<Sparkline values={ramHistory} width={64} height={20} label="RAM" />
+					<Sparkline values={ramHistory} width={60} height={18} label="RAM" />
 					<div>
-						<span class="text-[#8392a5]">RAM </span>
-						<span class={ramPct >= 95 ? 'text-[#df5a5a]' : ramPct >= 85 ? 'text-[#d99b38]' : 'text-[#eaf0f6]'}>
+						<span class="text-[#7d8794]">RAM </span>
+						<span class={ramPct >= 95 ? 'text-[#e05858]' : ramPct >= 85 ? 'text-[#e0a038]' : 'text-[#edf1f5]'}>
 							{ramUsedG}/{ramTotalG}G
 						</span>
 					</div>
 				</div>
 
 				<div class="flex items-center gap-2">
-					<span class="text-[#8392a5]">Disk</span>
+					<span class="text-[#7d8794]">Disk</span>
 					<MeterBar percent={diskPct} warnAt={75} dangerAt={85} widthClass="w-12" />
-					<span class={diskPct >= 85 ? 'text-[#df5a5a]' : diskPct >= 75 ? 'text-[#d99b38]' : 'text-[#c2cedb]'}>
+					<span class={diskPct >= 85 ? 'text-[#e05858]' : diskPct >= 75 ? 'text-[#e0a038]' : 'text-[#bcc4ce]'}>
 						{node.telemetry.disk_used_gb.toFixed(0)}/{node.telemetry.disk_total_gb.toFixed(0)}G
 					</span>
 				</div>
 
-				<div class="hidden text-[#8392a5] 2xl:block">
+				<div class="hidden text-[#7d8794] 2xl:block">
 					{node.hardware.os_version} / up {formatUptime(node.telemetry.uptime_secs)}
 				</div>
 			</div>
 		</div>
 
 		{#if errorMsg}
-			<div class="border-b border-[#59262c] bg-[#221114] px-5 py-2 text-xs text-[#df5a5a]">
+			<div class="border-b border-[#522328] bg-[#1f1012] px-5 py-2 text-xs text-[#e05858]">
 				{errorMsg}
 			</div>
 		{/if}
 		{#if noticeMsg}
-			<div class="flex items-center justify-between gap-3 border-b border-[#1f4b37] bg-[#0c1f17] px-5 py-2 text-xs text-[#38b27a]">
+			<div class="flex items-center justify-between gap-3 border-b border-[#1c4532] bg-[#0c1c15] px-5 py-2 text-xs text-[#34b87a]">
 				<span>{noticeMsg}</span>
 				<button
 					type="button"
 					aria-label="Dismiss"
-					class="cursor-pointer text-[#38b27a]/70 hover:text-[#38b27a]"
+					class="cursor-pointer text-[#34b87a]/70 hover:text-[#34b87a]"
 					onclick={clearNotice}
 				>
 					<XIcon size={13} />
@@ -459,14 +470,51 @@
 			</div>
 		{/if}
 
-		<div class="grid flex-1 xl:grid-cols-[1fr_360px]">
-			<div class="flex min-w-0 flex-col xl:border-r xl:border-[#202938]">
-				<nav class="flex items-center gap-1 overflow-x-auto border-b border-[#202938] bg-[#0f131a] px-5">
+		{#if isSwitching}
+			<div class="instrument-frame instrument-active mx-5 mt-4 rounded-[3px] border border-[#4d3a1a] bg-[#1c160b] px-4 py-2.5">
+				<div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+					<div class="flex min-w-0 items-center gap-2 text-[#e0a038]">
+						<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e0a038]"></span>
+						<span class="font-medium">Probation active:</span>
+						<span class="truncate font-mono text-[11px]">
+							{shortGen(activeGen)} -&gt; {shortGen(node.desired_store_path)} / 60s auto-rollback guard
+						</span>
+					</div>
+					{#if latestGen}
+						<Button variant="outline" size="xs" onclick={() => (activeLogGenId = latestGen.id)}>
+							Logs
+						</Button>
+					{/if}
+				</div>
+			</div>
+		{:else if latestGen?.status === 'rolled_back'}
+			<div class="instrument-frame mx-5 mt-4 rounded-[3px] border border-[#522328] bg-[#1f1012] px-4 py-2.5">
+				<div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+					<div class="flex min-w-0 flex-wrap items-center gap-2 text-[#e05858]">
+						<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-[#e05858]"></span>
+						<span class="font-medium">Auto-rollback triggered:</span>
+						<code class="font-mono text-[11px]">{shortGen(latestGen.store_path)}</code>
+						{#if latestGen.error_message}
+							<span class="max-w-md truncate font-mono text-[11px] text-[#bcc4ce]" title={latestGen.error_message}>
+								/ {latestGen.error_message}
+							</span>
+						{/if}
+					</div>
+					<Button variant="outline" size="xs" onclick={() => (activeLogGenId = latestGen.id)}>
+						Logs
+					</Button>
+				</div>
+			</div>
+		{/if}
+
+		<div class="grid flex-1 xl:grid-cols-[minmax(0,1fr)_360px]">
+			<div class="flex min-w-0 flex-col xl:border-r xl:border-[#22262d]">
+				<nav class="flex items-center gap-1 overflow-x-auto border-b border-[#22262d] bg-[#101215] px-5 {isSwitching || latestGen?.status === 'rolled_back' ? 'mt-4 border-t' : ''}">
 					<button
 						type="button"
 						class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'policy'
-							? 'border-[#7ebae4] text-[#eaf0f6]'
-							: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+							? 'border-[#7ebae4] text-[#edf1f5]'
+							: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 						onclick={() => (activeTab = 'policy')}
 					>
 						<SlidersHorizontalIcon size={13} />
@@ -475,8 +523,8 @@
 					<button
 						type="button"
 						class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'secrets'
-							? 'border-[#7ebae4] text-[#eaf0f6]'
-							: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+							? 'border-[#7ebae4] text-[#edf1f5]'
+							: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 						onclick={() => (activeTab = 'secrets')}
 					>
 						<KeyIcon size={13} />
@@ -485,8 +533,8 @@
 					<button
 						type="button"
 						class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'hardware'
-							? 'border-[#7ebae4] text-[#eaf0f6]'
-							: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+							? 'border-[#7ebae4] text-[#edf1f5]'
+							: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 						onclick={() => (activeTab = 'hardware')}
 					>
 						<HardDrivesIcon size={13} />
@@ -495,8 +543,8 @@
 					<button
 						type="button"
 						class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'nix'
-							? 'border-[#7ebae4] text-[#eaf0f6]'
-							: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+							? 'border-[#7ebae4] text-[#edf1f5]'
+							: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 						onclick={() => (activeTab = 'nix')}
 					>
 						<CodeIcon size={13} />
@@ -504,9 +552,9 @@
 					</button>
 					<button
 						type="button"
-						class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium {activeTab === 'generations'
-							? 'border-[#7ebae4] text-[#eaf0f6]'
-							: 'border-transparent text-[#8392a5] hover:text-[#eaf0f6]'}"
+						class="inline-flex shrink-0 cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium xl:hidden {activeTab === 'generations'
+							? 'border-[#7ebae4] text-[#edf1f5]'
+							: 'border-transparent text-[#7d8794] hover:text-[#edf1f5]'}"
 						onclick={() => (activeTab = 'generations')}
 					>
 						<ClockCounterClockwiseIcon size={13} />
@@ -552,48 +600,69 @@
 							onOpenLogs={(id) => (activeLogGenId = id)}
 						/>
 					{:else if activeTab === 'hardware'}
-						<div class="px-5 pt-5">
-							<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
-								<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
-									<h2 class="text-xs font-semibold text-[#eaf0f6]">Hardware profile</h2>
-									<span class="font-mono text-[11px] text-[#8392a5]">{node.hardware.arch}</span>
+						<div class="divide-y divide-[#22262d]">
+							<section>
+								<div class="flex items-center justify-between border-b border-[#22262d] bg-[#101215] px-5 py-2">
+									<h2 class="text-xs font-semibold text-[#edf1f5]">Hardware profile</h2>
+									<span class="font-mono text-[11px] text-[#7d8794]">{node.hardware.arch}</span>
 								</div>
-								<div class="grid grid-cols-2 gap-x-8 gap-y-4 p-4 text-xs sm:grid-cols-3">
+								<div class="grid grid-cols-2 gap-x-8 gap-y-4 bg-[#090a0c] px-5 py-4 text-xs sm:grid-cols-3">
 									<div>
-										<div class="text-[11px] text-[#8392a5]">Architecture</div>
-										<div class="mt-0.5 font-mono text-[#eaf0f6]">{node.hardware.arch}</div>
+										<div class="text-[11px] text-[#7d8794]">Node ID</div>
+										<div class="mt-0.5 flex items-center gap-1.5">
+											<span class="truncate font-mono text-[#edf1f5]" title={node.id}>
+												{node.id.slice(0, 12)}...
+											</span>
+											<button
+												type="button"
+												onclick={() => void copyUuid(node?.id ?? '')}
+												class="inline-flex cursor-pointer items-center text-[#7d8794] hover:text-[#7ebae4]"
+												aria-label="Copy node UUID"
+												title="Copy full UUID"
+											>
+												{#if copiedUuid}
+													<CheckIcon size={12} class="text-[#34b87a]" />
+												{:else}
+													<CopyIcon size={12} />
+												{/if}
+											</button>
+										</div>
 									</div>
 									<div>
-										<div class="text-[11px] text-[#8392a5]">CPU</div>
-										<div class="mt-0.5 font-mono text-[#eaf0f6]">{node.hardware.cpu_model || '-'} ({node.hardware.cpu_cores}c)</div>
+										<div class="text-[11px] text-[#7d8794]">Architecture</div>
+										<div class="mt-0.5 font-mono text-[#edf1f5]">{node.hardware.arch}</div>
 									</div>
 									<div>
-										<div class="text-[11px] text-[#8392a5]">Memory</div>
-										<div class="mt-0.5 font-mono text-[#eaf0f6]">{node.hardware.total_ram_mb} MB</div>
+										<div class="text-[11px] text-[#7d8794]">CPU</div>
+										<div class="mt-0.5 font-mono text-[#edf1f5]">{node.hardware.cpu_model || '-'} ({node.hardware.cpu_cores}c)</div>
 									</div>
 									<div>
-										<div class="text-[11px] text-[#8392a5]">OS</div>
-										<div class="mt-0.5 font-mono text-[#eaf0f6]">{node.hardware.os_version}</div>
+										<div class="text-[11px] text-[#7d8794]">Memory</div>
+										<div class="mt-0.5 font-mono text-[#edf1f5]">{node.hardware.total_ram_mb} MB</div>
 									</div>
-									<div class="col-span-2">
-										<div class="text-[11px] text-[#8392a5]">Ed25519 public key</div>
-										<div class="mt-1 break-all rounded-[3px] border border-[#202938] bg-[#080a0e] px-2.5 py-1.5 font-mono text-[11px] text-[#c2cedb]">
+									<div>
+										<div class="text-[11px] text-[#7d8794]">OS</div>
+										<div class="mt-0.5 font-mono text-[#edf1f5]">{node.hardware.os_version}</div>
+									</div>
+									<div class="col-span-2 sm:col-span-3">
+										<div class="text-[11px] text-[#7d8794]">Ed25519 public key</div>
+										<div class="mt-1 break-all rounded-[2px] border border-[#22262d] bg-[#060708] px-3 py-1.5 font-mono text-[11px] text-[#bcc4ce]">
 											{node.public_key}
 										</div>
 									</div>
 								</div>
 							</section>
-						</div>
 
-						<RawNixEditor
-							hardwareNix={draftHardwareNix}
-							onHardwareNixChange={(next) => (draftHardwareNix = next)}
-						/>
+							<RawNixEditor
+								hardwareNix={draftHardwareNix}
+								onHardwareNixChange={(next) => (draftHardwareNix = next)}
+							/>
+						</div>
 					{/if}
 				</div>
 			</div>
 
-			<aside class="hidden bg-[#0c1016] xl:block">
+			<aside class="hidden bg-[#101215] xl:block">
 				<GenerationsTimeline
 					targetType="node"
 					targetId={nodeId}
@@ -610,14 +679,10 @@
 		<PackageSearchModal
 			open={showPkgSearch}
 			selectedApps={draftPolicy.apps ?? []}
-			selectedFlatpaks={draftPolicy.flatpaks ?? []}
 			inheritedApps={effectiveParentPolicy.apps ?? []}
-			inheritedFlatpaks={effectiveParentPolicy.flatpaks ?? []}
 			channel={effectiveChannel}
 			onAddApp={addApp}
 			onRemoveApp={removeApp}
-			onAddFlatpak={addFlatpak}
-			onRemoveFlatpak={removeFlatpak}
 			onClose={() => (showPkgSearch = false)}
 		/>
 

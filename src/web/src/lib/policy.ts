@@ -344,7 +344,7 @@ export function formatBindCode(code: string): string {
 export function shortGen(path: string): string {
 	if (!path || path === 'unmanaged') return path || '-';
 	const name = path.split('/').pop() ?? path;
-	return name.length > 28 ? `${name.slice(0, 14)}…${name.slice(-12)}` : name;
+	return name.length > 28 ? `${name.slice(0, 14)}...${name.slice(-12)}` : name;
 }
 
 export function formatUptime(secs: number): string {
@@ -386,18 +386,18 @@ export function statusColorClass(status: string): string {
 	switch (status) {
 		case 'online':
 		case 'deployed':
-			return 'border-[#1f4b37] bg-[#0c1f17] text-[#38b27a]';
+			return 'border-[#1c4532] bg-[#0c1c15] text-[#34b87a]';
 		case 'building':
 		case 'pending':
 		case 'rolled_back':
-			return 'border-[#543f1c] bg-[#1e170b] text-[#d99b38]';
+			return 'border-[#4d3a1a] bg-[#1c160b] text-[#e0a038]';
 		case 'failed':
 		case 'error':
-			return 'border-[#59262c] bg-[#221114] text-[#df5a5a]';
+			return 'border-[#522328] bg-[#1f1012] text-[#e05858]';
 		case 'ready':
-			return 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]';
+			return 'border-[#26466d] bg-[#101b29] text-[#7ebae4]';
 		default:
-			return 'border-[#202938] bg-[#141923] text-[#8392a5]';
+			return 'border-[#22262d] bg-[#15181c] text-[#7d8794]';
 	}
 }
 
