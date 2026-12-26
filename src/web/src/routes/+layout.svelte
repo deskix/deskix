@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import './layout.css';
 	import AccountModal from '#lib/components/AccountModal.svelte';
+	import CircuitBg from '#lib/components/CircuitBg.svelte';
 	import DeskixMark from '#lib/components/DeskixMark.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { headerState } from '#lib/header.svelte.js';
@@ -62,7 +63,6 @@
 	const sectionHref = $derived(
 		isGroupsActive ? '/groups' : isOrgActive ? '/org' : isAuditActive ? '/audit' : '/'
 	);
-	const specVersion = $derived(health.status === 'ok' ? `v${health.version}` : 'v0.3.0');
 
 	async function checkHealth() {
 		try {
@@ -183,54 +183,8 @@
 {:else if auth.setup_required || !auth.authenticated}
 	<div class="grid min-h-screen w-screen bg-[#090a0c] text-[#edf1f5] lg:grid-cols-[56%_44%]">
 		<!-- Left chassis panel: orthogonal PCB/rack trace schematic -->
-		<section class="relative flex flex-col justify-between overflow-hidden bg-[#090a0c] p-8 lg:p-12">
-			<svg
-				viewBox="0 0 800 900"
-				preserveAspectRatio="xMidYMid slice"
-				class="pointer-events-none absolute inset-0 h-full w-full opacity-[0.05]"
-				aria-hidden="true"
-			>
-				<g fill="none" stroke="#edf1f5" stroke-width="1">
-					<path d="M 0 120 H 180 L 220 160 H 420 V 320 H 560 L 600 280 H 800" />
-					<path d="M 0 144 H 170 L 210 184 H 396 V 344 H 570 L 610 304 H 800" />
-					<path d="M 80 0 V 220 L 140 280 V 520 H 320 L 360 480 H 520 V 640 H 800" />
-					<path d="M 104 0 V 210 L 164 270 V 496 H 310 L 350 456 H 544 V 616 H 800" />
-					<path d="M 280 0 V 96 L 320 136 H 640 V 410 L 680 450 H 800" />
-					<path d="M 0 420 H 92 V 620 L 148 676 H 420 V 780 L 460 820 H 800" />
-					<path d="M 0 740 H 240 V 560 H 460 V 740 H 620 L 660 700 V 900" />
-					<path d="M 520 0 V 88 L 560 128 V 220 H 720 V 520 L 760 560 V 900" />
-					<rect x="404" y="304" width="32" height="32" />
-					<rect x="304" y="504" width="32" height="32" />
-					<rect x="528" y="600" width="32" height="32" />
-					<rect x="624" y="264" width="32" height="32" />
-				</g>
-				<g fill="#edf1f5">
-					<rect x="178" y="118" width="4" height="4" />
-					<rect x="418" y="158" width="4" height="4" />
-					<rect x="418" y="318" width="4" height="4" />
-					<rect x="558" y="318" width="4" height="4" />
-					<rect x="138" y="518" width="4" height="4" />
-					<rect x="318" y="518" width="4" height="4" />
-					<rect x="518" y="478" width="4" height="4" />
-					<rect x="518" y="638" width="4" height="4" />
-					<rect x="638" y="134" width="4" height="4" />
-					<rect x="638" y="408" width="4" height="4" />
-					<rect x="238" y="558" width="4" height="4" />
-					<rect x="458" y="558" width="4" height="4" />
-					<rect x="458" y="738" width="4" height="4" />
-					<rect x="718" y="218" width="4" height="4" />
-					<rect x="718" y="518" width="4" height="4" />
-					<rect x="90" y="418" width="4" height="4" />
-					<rect x="90" y="618" width="4" height="4" />
-					<rect x="418" y="674" width="4" height="4" />
-				</g>
-			</svg>
-
-			<div class="relative z-10 hidden lg:block">
-				<span class="font-mono text-[10px] tracking-[0.14em] text-[#515a66] uppercase">
-					NixOS Control Plane
-				</span>
-			</div>
+		<section class="relative flex flex-col justify-end overflow-hidden bg-[#090a0c] p-8 lg:p-12">
+			<CircuitBg class="opacity-[0.05]" />
 
 			<div class="relative z-10 mt-auto pt-12 lg:pt-0">
 				<div class="flex items-center gap-2.5">
@@ -240,9 +194,6 @@
 					</span>
 				</div>
 				<p class="mt-2 text-sm text-[#7d8794]">Declarative fleet control</p>
-				<div class="mt-5 font-mono text-[10px] tracking-[0.12em] text-[#515a66] uppercase">
-					ED25519 / TMPFS SECRETS / 60S AUTO-ROLLBACK / {specVersion}
-				</div>
 			</div>
 		</section>
 
@@ -645,8 +596,13 @@
 				</div>
 			</header>
 
-			<main class="flex min-w-0 flex-1 flex-col">
-				{@render children()}
+			<main class="relative flex min-w-0 flex-1 flex-col bg-[#090a0c]">
+				<div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+					<CircuitBg class="opacity-[0.045]" />
+				</div>
+				<div class="relative z-10 flex min-w-0 flex-1 flex-col">
+					{@render children()}
+				</div>
 			</main>
 		</div>
 	</div>
