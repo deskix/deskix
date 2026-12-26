@@ -1,7 +1,11 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { buildWsUrl, getGeneration } from '#lib/api.js';
+	import RolloutPipeline from '#lib/components/RolloutPipeline.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import CheckIcon from 'phosphor-svelte/lib/CheckIcon';
+	import CopyIcon from 'phosphor-svelte/lib/CopyIcon';
+	import XIcon from 'phosphor-svelte/lib/XIcon';
 	import { formatLabel, shortGen, statusColorClass } from '#lib/policy.js';
 	import type { GenerationView, LogChunk } from '#lib/types.js';
 
@@ -26,9 +30,9 @@
 	let scrollEl = $state<HTMLDivElement | null>(null);
 
 	function lineColor(stream: string): string {
-		if (stream === 'stderr') return 'text-red-400';
-		if (stream === 'status' || stream === 'node') return 'text-amber-400';
-		return 'text-neutral-300';
+		if (stream === 'stderr') return 'text-[#df5a5a]';
+		if (stream === 'status' || stream === 'node') return 'text-[#7ebae4]';
+		return 'text-[#c2cedb]';
 	}
 
 	function inferStream(line: string): string {
@@ -139,74 +143,80 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="fixed inset-0 z-50 flex justify-end bg-black/80"
+		class="fixed inset-0 z-50 flex justify-end bg-[#04060a]/80"
 		onclick={(e) => {
 			if (e.target === e.currentTarget) onClose();
 		}}
 	>
 		<div
-			class="flex h-full w-full max-w-2xl flex-col border-l bg-[#050505]"
+			class="flex h-full w-full max-w-2xl flex-col border-l border-[#2c394d] bg-[#141923]"
 			role="dialog"
 			aria-modal="true"
-			aria-label="Build Logs"
+			aria-label="Build logs"
 			tabindex="-1"
 		>
-			<div class="flex flex-wrap items-center justify-between gap-2 border-b bg-black px-4 py-3">
+			<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#202938] bg-[#0f131a] px-5 py-3">
 				<div class="space-y-0.5">
 					<div class="flex items-center gap-2">
-						<h2 class="text-sm font-semibold">Logs</h2>
+						<h2 class="font-sans text-sm font-semibold text-[#eaf0f6]">Logs</h2>
 						{#if gen}
-							<span
-								class="border px-1.5 py-0 text-[10px] uppercase {statusColorClass(
-									gen.status
-								)}"
-							>
+							<span class="rounded-[3px] border px-1.5 py-0.5 text-[10px] font-medium capitalize {statusColorClass(gen.status)}">
 								{formatLabel(gen.status)}
 							</span>
 						{/if}
 					</div>
-					<div class="font-mono text-[11px] text-muted-foreground">
+					<div class="font-mono text-[11px] text-[#8392a5]">
 						{generationId}
 						{#if gen?.store_path}
-							/ {shortGen(gen.store_path)}
+							/ <span class="text-[#7ebae4]">{shortGen(gen.store_path)}</span>
 						{/if}
 					</div>
 				</div>
 
 				<div class="flex items-center gap-1.5">
-					<Button
-						variant={follow ? 'secondary' : 'ghost'}
-						size="xs"
-						onclick={() => (follow = !follow)}
-					>
+					<Button variant={follow ? 'secondary' : 'ghost'} size="xs" onclick={() => (follow = !follow)}>
 						Follow: {follow ? 'On' : 'Off'}
 					</Button>
 					<Button variant="outline" size="xs" onclick={copyLogs}>
-						{copied ? 'Copied' : 'Copy'}
+						{#if copied}
+							<CheckIcon size={12} class="text-[#38b27a]" />
+							<span>Copied</span>
+						{:else}
+							<CopyIcon size={12} />
+							<span>Copy</span>
+						{/if}
 					</Button>
-					<Button variant="ghost" size="xs" onclick={onClose}>Close</Button>
+					<Button variant="ghost" size="icon-xs" onclick={onClose} aria-label="Close">
+						<XIcon size={14} />
+					</Button>
 				</div>
 			</div>
 
+			{#if gen}
+				<div class="border-b border-[#202938] bg-[#0b0e13]">
+					<RolloutPipeline generation={gen} />
+				</div>
+			{/if}
+
 			{#if errorMsg}
-				<div class="border-b border-destructive/40 px-4 py-2 text-xs text-destructive">
+				<div class="border-b border-[#59262c] bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">
 					{errorMsg}
 				</div>
 			{/if}
 
 			{#if gen?.error_message}
-				<div class="border-b border-red-500/40 bg-black px-4 py-2 font-mono text-xs text-red-500">
+				<div class="border-b border-[#59262c] bg-[#221114] px-4 py-2 font-mono text-xs text-[#df5a5a]">
 					{gen.error_message}
 				</div>
 			{/if}
 
 			<div
 				bind:this={scrollEl}
-				class="min-h-0 flex-1 overflow-auto bg-black p-3 font-mono text-[11px] leading-relaxed"
+				class="min-h-0 flex-1 overflow-auto bg-[#080a0e] p-4 font-mono text-[11px] leading-relaxed"
 			>
 				{#if lines.length === 0}
-					<div class="py-10 text-center text-muted-foreground">
-						{gen?.status === 'building' ? 'Waiting for output…' : 'No log output.'}
+					<div class="py-10 text-center font-sans text-xs text-[#8392a5]">
+						{gen?.status === 'building' ? 'Waiting for output...' : 'No log output.'}
 					</div>
 				{:else}
 					{#each lines as item, idx (idx)}

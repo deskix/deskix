@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
+	import PlusIcon from 'phosphor-svelte/lib/PlusIcon';
+	import XIcon from 'phosphor-svelte/lib/XIcon';
 	import { clonePolicy, parsePort } from '#lib/policy.js';
 	import type { GroupView, Policy } from '#lib/types.js';
 
@@ -243,486 +244,459 @@
 			d.gpu.cuda = cuda;
 		});
 	}
+
+	function toggleClass(active: boolean, kind: 'unset' | 'on' | 'off'): string {
+		if (!active) return 'text-[#8392a5] hover:text-[#eaf0f6]';
+		if (kind === 'on') return 'bg-[#5277c3] text-[#f5f9fd]';
+		if (kind === 'unset') return 'bg-[#132338] text-[#7ebae4]';
+		return 'bg-[#1d2633] text-[#eaf0f6]';
+	}
+
+	function inheritedChipClass(source: 'org' | 'group'): string {
+		return source === 'org'
+			? 'border-[#2c4673] bg-[#0e192b] text-[#9eb5d9]'
+			: 'border-[#2a4a73] bg-[#0f1f33] text-[#8fc4e8]';
+	}
 </script>
 
-<div class="space-y-4">
-	<Card.Root class="shadow-none">
-		<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
-			<Card.Title class="text-sm">Apps</Card.Title>
-			<Button variant="outline" size="xs" onclick={onOpenPackageSearch}>
-				+ Add
+<div class="space-y-4 p-5">
+	{#if targetType !== 'org'}
+		<div class="flex flex-wrap items-center gap-2.5 text-[11px] text-[#8392a5]">
+			<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2c4673] bg-[#0e192b] px-2 py-0.5 text-[#9eb5d9]">
+				<span class="h-1.5 w-1.5 rounded-full bg-[#5277c3]"></span>
+				<span>Org inherited</span>
+			</span>
+			{#if targetType === 'node'}
+				<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2a4a73] bg-[#0f1f33] px-2 py-0.5 text-[#8fc4e8]">
+					<span class="h-1.5 w-1.5 rounded-full bg-[#7ebae4]"></span>
+					<span>Group inherited</span>
+				</span>
+			{/if}
+			<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#325785] bg-[#132338] px-2 py-0.5 text-[#eaf0f6]">
+				<span class="h-1.5 w-1.5 rounded-full bg-[#eaf0f6]"></span>
+				<span>Local override</span>
+			</span>
+		</div>
+	{/if}
+
+	<div class="divide-y divide-[#202938] overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
+		<!-- Applications -->
+		<div class="flex items-center justify-between gap-2 bg-[#0f131a] px-4 py-2">
+			<div class="flex items-baseline gap-2.5">
+				<h2 class="text-xs font-semibold text-[#eaf0f6]">Applications</h2>
+				<span class="font-mono text-[10px] text-[#8392a5]">
+					{localApps.length + inheritedApps.length} nix / {localFlatpaks.length + inheritedFlatpaks.length} flatpak
+				</span>
+			</div>
+			<Button variant="secondary" size="xs" onclick={onOpenPackageSearch}>
+				<PlusIcon size={12} />
+				<span>Add package</span>
 			</Button>
-		</Card.Header>
-		<Card.Content class="space-y-4 pt-4">
-			<div class="space-y-2">
-				<div class="text-[11px] uppercase tracking-wider text-muted-foreground">
-					nixpkgs
-				</div>
-				{#if localApps.length === 0 && inheritedApps.length === 0}
-					<div class="text-xs text-muted-foreground">None</div>
-				{:else}
-					<div class="flex flex-wrap gap-1.5">
-						{#each inheritedApps as app (app.name)}
-							<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-								{app.name}
-								<span class="text-[10px]">{app.source}</span>
-							</span>
-						{/each}
-						{#each localApps as app (app)}
-							<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs text-foreground">
-								{app}
-								<button
-									type="button"
-									class="text-muted-foreground hover:text-destructive"
-									aria-label="Remove {app}"
-									onclick={() => removeApp(app)}
-								>
-									×
-								</button>
-							</span>
-						{/each}
-					</div>
-				{/if}
+		</div>
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-start">
+			<div>
+				<div class="text-xs font-medium text-[#eaf0f6]">nixpkgs</div>
+				<div class="text-[11px] text-[#556477]">System packages</div>
 			</div>
-
-			<div class="space-y-2 border-t pt-3">
-				<div class="text-[11px] uppercase tracking-wider text-muted-foreground">
-					flatpak
-				</div>
-				{#if localFlatpaks.length === 0 && inheritedFlatpaks.length === 0}
-					<div class="text-xs text-muted-foreground">None</div>
-				{:else}
-					<div class="flex flex-wrap gap-1.5">
-						{#each inheritedFlatpaks as app (app.name)}
-							<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-								{app.name}
-								<span class="text-[10px]">{app.source}</span>
-							</span>
-						{/each}
-						{#each localFlatpaks as app (app)}
-							<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs text-foreground">
-								{app}
-								<button
-									type="button"
-									class="text-muted-foreground hover:text-destructive"
-									aria-label="Remove {app}"
-									onclick={() => removeFlatpak(app)}
-								>
-									×
-								</button>
-							</span>
-						{/each}
-					</div>
-				{/if}
-			</div>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root class="shadow-none">
-		<Card.Header class="border-b pb-3">
-			<Card.Title class="text-sm">Network</Card.Title>
-		</Card.Header>
-		<Card.Content class="space-y-4 pt-4">
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<span class="text-xs text-muted-foreground">Firewall</span>
-				<div class="flex items-center border">
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {fwEnable === undefined
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setFirewallEnable(undefined)}
-					>
-						{unsetLabel}
-					</button>
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {fwEnable === true
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setFirewallEnable(true)}
-					>
-						On
-					</button>
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {fwEnable === false
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setFirewallEnable(false)}
-					>
-						Off
-					</button>
-				</div>
-			</div>
-
-			{#if portError}
-				<div class="border border-destructive/40 px-2.5 py-1.5 text-xs text-destructive">
-					{portError}
-				</div>
-			{/if}
-
-			<div class="space-y-2">
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
-						TCP Ports
-					</span>
-					<div class="flex items-center gap-1">
-						{#each quickTcpPorts as p (p)}
-							{#if !localTcp.includes(p)}
-								<button
-									type="button"
-									class="border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
-									onclick={() => addPort('tcp', String(p))}
-								>
-									+{p}
-								</button>
-							{/if}
-						{/each}
-					</div>
-				</div>
-				<div class="flex flex-wrap items-center gap-1.5">
-					{#each inheritedTcp as item (item.port)}
-						<span class="border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-							{item.port} <span class="text-[10px]">{item.source}</span>
-						</span>
-					{/each}
-					{#each localTcp as p (p)}
-						<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs">
-							{p}
-							<button
-								type="button"
-								class="text-muted-foreground hover:text-destructive"
-								onclick={() => removePort('tcp', p)}
-							>
-								×
-							</button>
-						</span>
-					{/each}
-					<form
-						class="flex items-center gap-1"
-						onsubmit={(e) => {
-							e.preventDefault();
-							if (tcpInput.trim()) addPort('tcp', tcpInput);
-						}}
-					>
-						<input
-							type="text"
-							bind:value={tcpInput}
-							placeholder="port"
-							class="h-7 w-20 border bg-black px-2 font-mono text-xs outline-none focus:border-ring"
-						/>
-						<Button type="submit" variant="outline" size="xs">Add</Button>
-					</form>
-				</div>
-			</div>
-
-			<div class="space-y-2 border-t pt-3">
-				<div class="flex flex-wrap items-center justify-between gap-2">
-					<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
-						UDP Ports
-					</span>
-					<div class="flex items-center gap-1">
-						{#each quickUdpPorts as p (p)}
-							{#if !localUdp.includes(p)}
-								<button
-									type="button"
-									class="border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground"
-									onclick={() => addPort('udp', String(p))}
-								>
-									+{p}
-								</button>
-							{/if}
-						{/each}
-					</div>
-				</div>
-				<div class="flex flex-wrap items-center gap-1.5">
-					{#each inheritedUdp as item (item.port)}
-						<span class="border bg-black px-2 py-0.5 font-mono text-xs text-muted-foreground">
-							{item.port} <span class="text-[10px]">{item.source}</span>
-						</span>
-					{/each}
-					{#each localUdp as p (p)}
-						<span class="inline-flex items-center gap-1.5 border bg-black px-2 py-0.5 font-mono text-xs">
-							{p}
-							<button
-								type="button"
-								class="text-muted-foreground hover:text-destructive"
-								onclick={() => removePort('udp', p)}
-							>
-								×
-							</button>
-						</span>
-					{/each}
-					<form
-						class="flex items-center gap-1"
-						onsubmit={(e) => {
-							e.preventDefault();
-							if (udpInput.trim()) addPort('udp', udpInput);
-						}}
-					>
-						<input
-							type="text"
-							bind:value={udpInput}
-							placeholder="port"
-							class="h-7 w-20 border bg-black px-2 font-mono text-xs outline-none focus:border-ring"
-						/>
-						<Button type="submit" variant="outline" size="xs">Add</Button>
-					</form>
-				</div>
-			</div>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root class="shadow-none">
-		<Card.Header class="border-b pb-3">
-			<Card.Title class="text-sm">SSH</Card.Title>
-		</Card.Header>
-		<Card.Content class="space-y-3 pt-4">
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<span class="text-xs text-muted-foreground">Enable OpenSSH</span>
-				<div class="flex items-center border">
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {sshEnable === undefined
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setSshField('enable', undefined)}
-					>
-						{unsetLabel}
-					</button>
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {sshEnable === true
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setSshField('enable', true)}
-					>
-						On
-					</button>
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {sshEnable === false
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setSshField('enable', false)}
-					>
-						Off
-					</button>
-				</div>
-			</div>
-
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<div class="flex items-center gap-2">
-					<span class="text-xs text-muted-foreground">Password Auth</span>
-					{#if sshPassAuth === true}
-						<span class="border border-amber-500/40 px-1.5 py-0 text-[10px] text-amber-400">
-							password auth enabled
-						</span>
-					{/if}
-				</div>
-				<div class="flex items-center border">
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {sshPassAuth === undefined
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setSshField('passwordAuthentication', undefined)}
-					>
-						{unsetLabel}
-					</button>
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {sshPassAuth === true
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setSshField('passwordAuthentication', true)}
-					>
-						On
-					</button>
-					<button
-						type="button"
-						class="px-2.5 py-1 text-xs {sshPassAuth === false
-							? 'bg-primary text-primary-foreground'
-							: 'text-muted-foreground hover:text-foreground'}"
-						onclick={() => setSshField('passwordAuthentication', false)}
-					>
-						Off
-					</button>
-				</div>
-			</div>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root class="shadow-none">
-		<Card.Header class="border-b pb-3">
-			<Card.Title class="text-sm">Stability & System</Card.Title>
-		</Card.Header>
-		<Card.Content class="grid gap-4 pt-4 sm:grid-cols-2">
-			{#if targetType === 'org'}
-				<label class="space-y-1.5">
-					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-						Org Name
-					</span>
-					<input
-						type="text"
-						value={orgName}
-						oninput={(e) => onOrgNameChange?.((e.currentTarget as HTMLInputElement).value)}
-						placeholder="Organization"
-						class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring"
-					/>
-				</label>
+			{#if localApps.length === 0 && inheritedApps.length === 0}
+				<div class="text-xs text-[#556477]">None</div>
 			{:else}
-				<label class="space-y-1.5">
-					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-						Hostname Override
+				<div class="flex flex-wrap gap-1.5">
+					{#each inheritedApps as app (app.name)}
+						<span class="inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 font-mono text-[11px] {inheritedChipClass(app.source)}">
+							<span>{app.name}</span>
+							<span class="font-sans text-[10px] opacity-75">
+								{app.source === 'org' ? 'org' : 'group'}
+							</span>
+						</span>
+					{/each}
+					{#each localApps as app (app)}
+						<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#325785] bg-[#132338] px-2 py-0.5 font-mono text-[11px] text-[#eaf0f6]">
+							<span>{app}</span>
+							<button
+								type="button"
+								class="cursor-pointer text-[#8392a5] hover:text-[#df5a5a]"
+								aria-label="Remove {app}"
+								onclick={() => removeApp(app)}
+							>
+								<XIcon size={11} />
+							</button>
+						</span>
+					{/each}
+				</div>
+			{/if}
+		</div>
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-start">
+			<div>
+				<div class="text-xs font-medium text-[#eaf0f6]">flatpak</div>
+				<div class="text-[11px] text-[#556477]">Sandboxed desktop apps</div>
+			</div>
+			{#if localFlatpaks.length === 0 && inheritedFlatpaks.length === 0}
+				<div class="text-xs text-[#556477]">None</div>
+			{:else}
+				<div class="flex flex-wrap gap-1.5">
+					{#each inheritedFlatpaks as app (app.name)}
+						<span class="inline-flex items-center gap-1.5 rounded-[3px] border px-2 py-0.5 font-mono text-[11px] {inheritedChipClass(app.source)}">
+							<span>{app.name}</span>
+							<span class="font-sans text-[10px] opacity-75">
+								{app.source === 'org' ? 'org' : 'group'}
+							</span>
+						</span>
+					{/each}
+					{#each localFlatpaks as app (app)}
+						<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#325785] bg-[#132338] px-2 py-0.5 font-mono text-[11px] text-[#eaf0f6]">
+							<span>{app}</span>
+							<button
+								type="button"
+								class="cursor-pointer text-[#8392a5] hover:text-[#df5a5a]"
+								aria-label="Remove {app}"
+								onclick={() => removeFlatpak(app)}
+							>
+								<XIcon size={11} />
+							</button>
+						</span>
+					{/each}
+				</div>
+			{/if}
+		</div>
+
+		<!-- Network -->
+		<div class="bg-[#0f131a] px-4 py-2">
+			<h2 class="text-xs font-semibold text-[#eaf0f6]">Network</h2>
+		</div>
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+			<div>
+				<div class="text-xs font-medium text-[#eaf0f6]">Firewall</div>
+				<div class="text-[11px] text-[#556477]">networking.firewall.enable</div>
+			</div>
+			<div>
+				<div class="inline-flex gap-0.5 rounded-[3px] border border-[#2c394d] bg-[#080a0e] p-0.5 text-[11px] font-medium">
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(fwEnable === undefined, 'unset')}" onclick={() => setFirewallEnable(undefined)}>
+						{unsetLabel}
+					</button>
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(fwEnable === true, 'on')}" onclick={() => setFirewallEnable(true)}>
+						On
+					</button>
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(fwEnable === false, 'off')}" onclick={() => setFirewallEnable(false)}>
+						Off
+					</button>
+				</div>
+			</div>
+		</div>
+
+		{#if portError}
+			<div class="bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">{portError}</div>
+		{/if}
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-start">
+			<div class="space-y-1">
+				<div class="text-xs font-medium text-[#eaf0f6]">TCP ports</div>
+				<div class="flex flex-wrap gap-1">
+					{#each quickTcpPorts as p (p)}
+						{#if !localTcp.includes(p)}
+							<button
+								type="button"
+								class="cursor-pointer rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0 font-mono text-[10px] text-[#8392a5] hover:border-[#2a4a73] hover:text-[#7ebae4]"
+								onclick={() => addPort('tcp', String(p))}
+							>
+								+{p}
+							</button>
+						{/if}
+					{/each}
+				</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-1.5">
+				{#each inheritedTcp as item (item.port)}
+					<span class="rounded-[3px] border px-2 py-0.5 font-mono text-[11px] {inheritedChipClass(item.source)}">
+						{item.port}
+						<span class="ml-1 font-sans text-[10px] opacity-75">{item.source === 'org' ? 'org' : 'group'}</span>
 					</span>
+				{/each}
+				{#each localTcp as p (p)}
+					<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#325785] bg-[#132338] px-2 py-0.5 font-mono text-[11px] text-[#eaf0f6]">
+						<span>{p}</span>
+						<button type="button" class="cursor-pointer text-[#8392a5] hover:text-[#df5a5a]" onclick={() => removePort('tcp', p)}>
+							<XIcon size={11} />
+						</button>
+					</span>
+				{/each}
+				<form
+					class="flex items-center gap-1"
+					onsubmit={(e) => {
+						e.preventDefault();
+						if (tcpInput.trim()) addPort('tcp', tcpInput);
+					}}
+				>
 					<input
 						type="text"
-						value={policy.hostname ?? ''}
-						oninput={(e) => setHostname((e.currentTarget as HTMLInputElement).value)}
-						placeholder={targetType === 'node' ? 'keep node hostname' : 'optional'}
-						class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+						bind:value={tcpInput}
+						placeholder="port"
+						class="h-6 w-16 rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2 font-mono text-[11px] text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
 					/>
-				</label>
-			{/if}
+					<Button type="submit" variant="outline" size="xs">Add</Button>
+				</form>
+			</div>
+		</div>
 
-			{#if targetType === 'org'}
-				<label class="space-y-1.5">
-					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-						Default Nix Channel
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-start">
+			<div class="space-y-1">
+				<div class="text-xs font-medium text-[#eaf0f6]">UDP ports</div>
+				<div class="flex flex-wrap gap-1">
+					{#each quickUdpPorts as p (p)}
+						{#if !localUdp.includes(p)}
+							<button
+								type="button"
+								class="cursor-pointer rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0 font-mono text-[10px] text-[#8392a5] hover:border-[#2a4a73] hover:text-[#7ebae4]"
+								onclick={() => addPort('udp', String(p))}
+							>
+								+{p}
+							</button>
+						{/if}
+					{/each}
+				</div>
+			</div>
+			<div class="flex flex-wrap items-center gap-1.5">
+				{#each inheritedUdp as item (item.port)}
+					<span class="rounded-[3px] border px-2 py-0.5 font-mono text-[11px] {inheritedChipClass(item.source)}">
+						{item.port}
+						<span class="ml-1 font-sans text-[10px] opacity-75">{item.source === 'org' ? 'org' : 'group'}</span>
 					</span>
+				{/each}
+				{#each localUdp as p (p)}
+					<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#325785] bg-[#132338] px-2 py-0.5 font-mono text-[11px] text-[#eaf0f6]">
+						<span>{p}</span>
+						<button type="button" class="cursor-pointer text-[#8392a5] hover:text-[#df5a5a]" onclick={() => removePort('udp', p)}>
+							<XIcon size={11} />
+						</button>
+					</span>
+				{/each}
+				<form
+					class="flex items-center gap-1"
+					onsubmit={(e) => {
+						e.preventDefault();
+						if (udpInput.trim()) addPort('udp', udpInput);
+					}}
+				>
 					<input
+						type="text"
+						bind:value={udpInput}
+						placeholder="port"
+						class="h-6 w-16 rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2 font-mono text-[11px] text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+					/>
+					<Button type="submit" variant="outline" size="xs">Add</Button>
+				</form>
+			</div>
+		</div>
+
+		<!-- SSH -->
+		<div class="bg-[#0f131a] px-4 py-2">
+			<h2 class="text-xs font-semibold text-[#eaf0f6]">SSH</h2>
+		</div>
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+			<div>
+				<div class="text-xs font-medium text-[#eaf0f6]">Enable OpenSSH</div>
+				<div class="text-[11px] text-[#556477]">services.openssh.enable</div>
+			</div>
+			<div>
+				<div class="inline-flex gap-0.5 rounded-[3px] border border-[#2c394d] bg-[#080a0e] p-0.5 text-[11px] font-medium">
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(sshEnable === undefined, 'unset')}" onclick={() => setSshField('enable', undefined)}>
+						{unsetLabel}
+					</button>
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(sshEnable === true, 'on')}" onclick={() => setSshField('enable', true)}>
+						On
+					</button>
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(sshEnable === false, 'off')}" onclick={() => setSshField('enable', false)}>
+						Off
+					</button>
+				</div>
+			</div>
+		</div>
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+			<div class="flex items-center gap-2">
+				<span class="text-xs font-medium text-[#eaf0f6]">Password auth</span>
+				{#if sshPassAuth === true}
+					<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
+						Warning
+					</span>
+				{/if}
+			</div>
+			<div>
+				<div class="inline-flex gap-0.5 rounded-[3px] border border-[#2c394d] bg-[#080a0e] p-0.5 text-[11px] font-medium">
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(sshPassAuth === undefined, 'unset')}" onclick={() => setSshField('passwordAuthentication', undefined)}>
+						{unsetLabel}
+					</button>
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(sshPassAuth === true, 'on')}" onclick={() => setSshField('passwordAuthentication', true)}>
+						On
+					</button>
+					<button type="button" class="cursor-pointer rounded-[2px] px-2.5 py-0.5 {toggleClass(sshPassAuth === false, 'off')}" onclick={() => setSshField('passwordAuthentication', false)}>
+						Off
+					</button>
+				</div>
+			</div>
+		</div>
+
+		<!-- System -->
+		<div class="bg-[#0f131a] px-4 py-2">
+			<h2 class="text-xs font-semibold text-[#eaf0f6]">System</h2>
+		</div>
+
+		{#if targetType === 'org'}
+			<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+				<label for="org-name-input" class="text-xs font-medium text-[#eaf0f6]">Organization name</label>
+				<input
+					id="org-name-input"
+					type="text"
+					value={orgName}
+					oninput={(e) => onOrgNameChange?.((e.currentTarget as HTMLInputElement).value)}
+					placeholder="Organization"
+					class="h-8 w-full max-w-sm rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+				/>
+			</div>
+		{:else}
+			<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+				<label for="hostname-override-input" class="text-xs font-medium text-[#eaf0f6]">Hostname override</label>
+				<input
+					id="hostname-override-input"
+					type="text"
+					value={policy.hostname ?? ''}
+					oninput={(e) => setHostname((e.currentTarget as HTMLInputElement).value)}
+					placeholder={targetType === 'node' ? 'keep node hostname' : 'optional'}
+					class="h-8 w-full max-w-sm rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+				/>
+			</div>
+		{/if}
+
+		{#if targetType === 'org'}
+			<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+				<label for="org-channel-input" class="text-xs font-medium text-[#eaf0f6]">Default Nix channel</label>
+				<div>
+					<input
+						id="org-channel-input"
 						type="text"
 						list="deskix-channel-list"
 						value={channel}
 						placeholder="nixos-26.05 or commit rev"
 						oninput={(e) => onChannelChange?.((e.currentTarget as HTMLInputElement).value)}
-						class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+						class="h-8 w-full max-w-sm rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
 					/>
 					<datalist id="deskix-channel-list">
 						<option value="nixos-26.05"></option>
 						<option value="nixos-unstable"></option>
 					</datalist>
-				</label>
-			{:else if targetType === 'group'}
-				<div class="space-y-1.5">
-					<div class="flex items-center justify-between">
-						<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
-							Nix Channel
-						</span>
-						{#if channel}
-							<button
-								type="button"
-								class="text-[10px] text-muted-foreground hover:text-foreground"
-								onclick={() => onChannelChange?.('')}
-							>
-								Inherit
-							</button>
-						{/if}
-					</div>
+				</div>
+			</div>
+		{:else if targetType === 'group'}
+			<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+				<label for="group-channel-input" class="text-xs font-medium text-[#eaf0f6]">Nix channel</label>
+				<div class="flex flex-wrap items-center gap-2">
 					<input
+						id="group-channel-input"
 						type="text"
 						list="deskix-channel-list"
 						value={channel}
 						placeholder="Inherit ({orgChannel || 'nixos-26.05'})"
 						oninput={(e) => onChannelChange?.((e.currentTarget as HTMLInputElement).value)}
-						class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+						class="h-8 w-full max-w-sm rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
 					/>
+					{#if channel}
+						<Button variant="ghost" size="xs" onclick={() => onChannelChange?.('')}>
+							Inherit
+						</Button>
+					{/if}
 					<datalist id="deskix-channel-list">
 						<option value="nixos-26.05"></option>
 						<option value="nixos-unstable"></option>
 					</datalist>
 				</div>
-			{:else}
-				<label class="space-y-1.5">
-					<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-						Group
-					</span>
-					<select
-						value={groupId}
-						onchange={(e) => onGroupChange?.((e.currentTarget as HTMLSelectElement).value)}
-						class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring"
-					>
-						{#each groups as g (g.id)}
-							<option value={g.id}>{g.name} ({g.id})</option>
-						{/each}
-					</select>
-				</label>
-			{/if}
-
-			<div class="space-y-1.5">
-				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-					GC Older Than
-				</span>
-				<div class="flex items-center gap-1.5">
-					<input
-						type="text"
-						value={gcValue}
-						oninput={(e) => setGc((e.currentTarget as HTMLInputElement).value)}
-						placeholder={inheritedPolicy?.stability?.gcOlderThan ?? '7d'}
-						class="h-8 w-24 border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
-					/>
-					{#each gcPresets as preset (preset)}
-						<button
-							type="button"
-							class="h-8 border px-2 font-mono text-[11px] {gcValue === preset
-								? 'border-foreground bg-secondary text-foreground'
-								: 'text-muted-foreground hover:text-foreground'}"
-							onclick={() => setGc(preset)}
-						>
-							{preset}
-						</button>
-					{/each}
-				</div>
 			</div>
-
-			<label class="space-y-1.5">
-				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-					Boot Configuration Limit
-				</span>
-				<input
-					type="number"
-					min="1"
-					max="100"
-					value={limitValue ?? ''}
-					oninput={(e) => setConfigLimit((e.currentTarget as HTMLInputElement).value)}
-					placeholder={String(inheritedPolicy?.stability?.configurationLimit ?? 10)}
-					class="h-8 w-28 border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
-				/>
-			</label>
-		</Card.Content>
-	</Card.Root>
-
-	<Card.Root class="shadow-none">
-		<Card.Header class="border-b pb-3">
-			<Card.Title class="text-sm">GPU</Card.Title>
-		</Card.Header>
-		<Card.Content class="flex flex-wrap items-center gap-6 pt-4">
-			<label class="space-y-1.5">
-				<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-					Driver
-				</span>
+		{:else}
+			<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+				<label for="node-group-select" class="text-xs font-medium text-[#eaf0f6]">Group</label>
 				<select
+					id="node-group-select"
+					value={groupId}
+					onchange={(e) => onGroupChange?.((e.currentTarget as HTMLSelectElement).value)}
+					class="h-8 w-full max-w-sm rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
+				>
+					{#each groups as g (g.id)}
+						<option value={g.id}>{g.name} ({g.id})</option>
+					{/each}
+				</select>
+			</div>
+		{/if}
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+			<div class="text-xs font-medium text-[#eaf0f6]">GC older than</div>
+			<div class="flex flex-wrap items-center gap-1.5">
+				<input
+					type="text"
+					value={gcValue}
+					oninput={(e) => setGc((e.currentTarget as HTMLInputElement).value)}
+					placeholder={inheritedPolicy?.stability?.gcOlderThan ?? '7d'}
+					class="h-8 w-20 rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+				/>
+				{#each gcPresets as preset (preset)}
+					<button
+						type="button"
+						class="h-8 cursor-pointer rounded-[3px] border px-2 font-mono text-[11px] {gcValue === preset
+							? 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]'
+							: 'border-[#202938] bg-[#080a0e] text-[#8392a5] hover:text-[#eaf0f6]'}"
+						onclick={() => setGc(preset)}
+					>
+						{preset}
+					</button>
+				{/each}
+			</div>
+		</div>
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+			<label for="boot-limit-input" class="text-xs font-medium text-[#eaf0f6]">Boot config limit</label>
+			<input
+				id="boot-limit-input"
+				type="number"
+				min="1"
+				max="100"
+				value={limitValue ?? ''}
+				oninput={(e) => setConfigLimit((e.currentTarget as HTMLInputElement).value)}
+				placeholder={String(inheritedPolicy?.stability?.configurationLimit ?? 10)}
+				class="h-8 w-24 rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+			/>
+		</div>
+
+		<!-- GPU -->
+		<div class="bg-[#0f131a] px-4 py-2">
+			<h2 class="text-xs font-semibold text-[#eaf0f6]">GPU</h2>
+		</div>
+
+		<div class="grid gap-2 px-4 py-3 sm:grid-cols-[200px_1fr] sm:items-center">
+			<label for="gpu-driver-select" class="text-xs font-medium text-[#eaf0f6]">Driver &amp; CUDA</label>
+			<div class="flex flex-wrap items-center gap-5">
+				<select
+					id="gpu-driver-select"
 					value={gpuDriver}
 					onchange={(e) => setGpuDriver((e.currentTarget as HTMLSelectElement).value)}
-					class="h-8 w-40 border bg-black px-2.5 text-xs outline-none focus:border-ring"
+					class="h-8 w-44 rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
 				>
 					{#each driverOptions as opt (opt.value)}
 						<option value={opt.value}>{opt.label}</option>
 					{/each}
 				</select>
-			</label>
 
-			<label class="mt-5 flex items-center gap-2 text-xs">
-				<input
-					type="checkbox"
-					checked={gpuCuda}
-					onchange={(e) => setGpuCuda((e.currentTarget as HTMLInputElement).checked)}
-					class="h-3.5 w-3.5 accent-white"
-				/>
-				CUDA
-			</label>
-		</Card.Content>
-	</Card.Root>
+				<label class="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#eaf0f6]">
+					<input
+						type="checkbox"
+						checked={gpuCuda}
+						onchange={(e) => setGpuCuda((e.currentTarget as HTMLInputElement).checked)}
+						class="h-3.5 w-3.5 accent-[#5277c3]"
+					/>
+					<span>CUDA</span>
+				</label>
+			</div>
+		</div>
+	</div>
 </div>

@@ -2,11 +2,27 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import './layout.css';
-	import favicon from '#lib/assets/favicon.svg';
 	import AccountModal from '#lib/components/AccountModal.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import { getAuthStatus, getHealth, login, logout, onUnauthorized, setupAdmin } from '#lib/api.js';
-	import type { AuthStatus } from '#lib/types.js';
+	import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
+	import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
+	import CubeIcon from 'phosphor-svelte/lib/CubeIcon';
+	import GraphIcon from 'phosphor-svelte/lib/GraphIcon';
+	import PulseIcon from 'phosphor-svelte/lib/PulseIcon';
+	import SignOutIcon from 'phosphor-svelte/lib/SignOutIcon';
+	import StackIcon from 'phosphor-svelte/lib/StackIcon';
+	import UserIcon from 'phosphor-svelte/lib/UserIcon';
+	import {
+		getAuthStatus,
+		getHealth,
+		listBindings,
+		listNodes,
+		login,
+		logout,
+		onUnauthorized,
+		setupAdmin
+	} from '#lib/api.js';
+	import type { AuthStatus, NodeView } from '#lib/types.js';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -27,19 +43,24 @@
 	let authError = $state<string | null>(null);
 	let authBusy = $state(false);
 
-	let showBindHelper = $state(false);
-	let showAccount = $state(false);
-	let copied = $state<'main' | 'qemu' | null>(null);
+	let railNodes = $state<NodeView[]>([]);
+	let pendingCount = $state(0);
 
-	const hostOrigin = $derived(
-		typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8080'
-	);
+	let showAccount = $state(false);
+	let railCollapsed = $state(false);
 
 	const pathname = $derived(page.url.pathname);
 	const isFleetActive = $derived(pathname === '/' || pathname.startsWith('/nodes'));
 	const isGroupsActive = $derived(pathname.startsWith('/groups'));
 	const isOrgActive = $derived(pathname.startsWith('/org'));
 	const isAuditActive = $derived(pathname.startsWith('/audit'));
+	const onlineCount = $derived(railNodes.filter((n) => n.status === 'online').length);
+	const sectionLabel = $derived(
+		isGroupsActive ? 'Groups' : isOrgActive ? 'Organization' : isAuditActive ? 'Audit' : 'Fleet'
+	);
+	const sectionHref = $derived(
+		isGroupsActive ? '/groups' : isOrgActive ? '/org' : isAuditActive ? '/audit' : '/'
+	);
 
 	async function checkHealth() {
 		try {
@@ -50,10 +71,24 @@
 		}
 	}
 
+	async function refreshRail() {
+		if (!auth.authenticated) return;
+		try {
+			const [nodes, bindings] = await Promise.all([listNodes(), listBindings()]);
+			railNodes = nodes;
+			pendingCount = bindings.length;
+		} catch {
+			// keep existing counts on transient error
+		}
+	}
+
 	async function refreshAuth() {
 		try {
 			auth = await getAuthStatus();
 			authError = null;
+			if (auth.authenticated) {
+				void refreshRail();
+			}
 		} catch {
 			authError = 'Server unreachable.';
 		} finally {
@@ -78,6 +113,7 @@
 			authUsername = '';
 			authPassword = '';
 			authConfirm = '';
+			void refreshRail();
 		} catch (err) {
 			authError = err instanceof Error ? err.message : 'Setup failed.';
 		} finally {
@@ -92,6 +128,7 @@
 		try {
 			auth = await login(authUsername.trim(), authPassword);
 			authPassword = '';
+			void refreshRail();
 		} catch (err) {
 			authError = err instanceof Error ? err.message : 'Sign in failed.';
 		} finally {
@@ -104,330 +141,388 @@
 			await logout();
 		} finally {
 			showAccount = false;
-			showBindHelper = false;
+			railNodes = [];
+			pendingCount = 0;
 			auth = { setup_required: false, authenticated: false, username: null };
 			authPassword = '';
 			authError = null;
 		}
 	}
 
-	async function copyBindCmd(cmd: string, which: 'main' | 'qemu') {
-		try {
-			await navigator.clipboard.writeText(cmd);
-			copied = which;
-			setTimeout(() => {
-				if (copied === which) copied = null;
-			}, 1500);
-		} catch {
-			// clipboard unavailable
-		}
-	}
-
-	function onGlobalKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape' && showBindHelper) {
-			showBindHelper = false;
-		}
-	}
-
 	onMount(() => {
 		onUnauthorized(() => {
 			if (!auth.setup_required) {
+				railNodes = [];
+				pendingCount = 0;
 				auth = { setup_required: false, authenticated: false, username: null };
 				showAccount = false;
 			}
 		});
 		void checkHealth();
 		void refreshAuth();
-		const timer = setInterval(() => void checkHealth(), 5000);
+		const healthTimer = setInterval(() => void checkHealth(), 5000);
+		const railTimer = setInterval(() => void refreshRail(), 3000);
 		return () => {
-			clearInterval(timer);
+			clearInterval(healthTimer);
+			clearInterval(railTimer);
 			onUnauthorized(null);
 		};
 	});
 </script>
 
-<svelte:window onkeydown={onGlobalKeydown} />
-
 <svelte:head>
 	<title>Deskix</title>
-	<link rel="icon" href={favicon} />
 </svelte:head>
 
 {#if authLoading}
-	<div class="flex min-h-screen flex-col items-center justify-center bg-background text-foreground">
-		<span class="text-xs text-muted-foreground">Loading...</span>
+	<div class="flex h-screen w-screen items-center justify-center bg-[#0b0e13] text-[#8392a5]">
+		<span class="font-sans text-xs">Loading...</span>
 	</div>
-{:else if auth.setup_required}
-	<div class="flex min-h-screen flex-col bg-background text-foreground">
-		<main class="flex flex-1 items-center justify-center px-4">
-			<div class="w-full max-w-sm border bg-[#050505]">
-				<div class="border-b bg-black px-5 py-4">
-					<div class="text-lg font-bold tracking-tight">Deskix</div>
-					<div class="mt-1 text-[11px] uppercase tracking-wider text-muted-foreground">
-						Create Admin Account
-					</div>
+{:else if auth.setup_required || !auth.authenticated}
+	<div class="flex min-h-screen w-screen items-center justify-center bg-[#0b0e13] px-4 py-8 text-[#eaf0f6]">
+		<div class="w-full max-w-[380px] overflow-hidden rounded-[4px] border border-[#2c394d] bg-[#141923]">
+			<div class="border-b border-[#202938] bg-[#0f131a] px-6 py-4">
+				<div class="font-sans text-lg leading-tight font-semibold tracking-tight text-[#eaf0f6]">
+					Deskix
 				</div>
-
-				<form class="space-y-4 p-5" onsubmit={handleSetup}>
-					{#if authError}
-						<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
-							{authError}
-						</div>
-					{/if}
-
-					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">Username</span>
-						<input
-							type="text"
-							bind:value={authUsername}
-							autocomplete="username"
-							required
-							minlength="3"
-							placeholder="admin"
-							class="h-9 w-full border bg-black px-3 text-xs outline-none focus:border-ring"
-						/>
-					</label>
-
-					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">Password</span>
-						<input
-							type="password"
-							bind:value={authPassword}
-							autocomplete="new-password"
-							required
-							minlength="8"
-							placeholder="min 8 chars"
-							class="h-9 w-full border bg-black px-3 text-xs outline-none focus:border-ring"
-						/>
-					</label>
-
-					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">Confirm Password</span>
-						<input
-							type="password"
-							bind:value={authConfirm}
-							autocomplete="new-password"
-							required
-							minlength="8"
-							class="h-9 w-full border bg-black px-3 text-xs outline-none focus:border-ring"
-						/>
-					</label>
-
-					<Button type="submit" class="w-full" disabled={authBusy}>
-						{authBusy ? 'Creating...' : 'Create Account'}
-					</Button>
-				</form>
+				<div class="mt-0.5 text-xs text-[#8392a5]">Declarative fleet control</div>
 			</div>
-		</main>
 
-		<footer class="mx-auto flex w-full max-w-6xl justify-end px-6 py-3">
-			<span
-				class="font-mono text-[10px] {health.status === 'unreachable'
-					? 'text-red-500/80'
-					: 'text-neutral-600'}"
-			>
-				{health.status === 'ok' ? `v${health.version}` : health.status}
-			</span>
-		</footer>
-	</div>
-{:else if !auth.authenticated}
-	<div class="flex min-h-screen flex-col bg-background text-foreground">
-		<main class="flex flex-1 items-center justify-center px-4">
-			<div class="w-full max-w-sm border bg-[#050505]">
-				<div class="border-b bg-black px-5 py-4">
-					<div class="text-lg font-bold tracking-tight">Deskix</div>
-					<div class="mt-1 text-[11px] uppercase tracking-wider text-muted-foreground">
-						Sign In
-					</div>
-				</div>
+			<div class="p-6">
+				<h1 class="mb-4 font-sans text-xs font-medium text-[#c2cedb]">
+					{auth.setup_required ? 'Create admin account' : 'Sign in'}
+				</h1>
 
-				<form class="space-y-4 p-5" onsubmit={handleLogin}>
-					{#if authError}
-						<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
-							{authError}
-						</div>
-					{/if}
+				{#if auth.setup_required}
+					<form class="space-y-3.5" onsubmit={handleSetup}>
+						{#if authError}
+							<div class="rounded-[3px] border border-[#59262c] bg-[#221114] px-3 py-2 text-xs text-[#df5a5a]">
+								{authError}
+							</div>
+						{/if}
 
-					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">Username</span>
-						<input
-							type="text"
-							bind:value={authUsername}
-							autocomplete="username"
-							required
-							class="h-9 w-full border bg-black px-3 text-xs outline-none focus:border-ring"
-						/>
-					</label>
+						<label class="block space-y-1">
+							<span class="block text-xs text-[#8392a5]">Username</span>
+							<input
+								type="text"
+								bind:value={authUsername}
+								autocomplete="username"
+								required
+								minlength="3"
+								placeholder="admin"
+								class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-3 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+							/>
+						</label>
 
-					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">Password</span>
-						<input
-							type="password"
-							bind:value={authPassword}
-							autocomplete="current-password"
-							required
-							class="h-9 w-full border bg-black px-3 text-xs outline-none focus:border-ring"
-						/>
-					</label>
+						<label class="block space-y-1">
+							<span class="block text-xs text-[#8392a5]">Password</span>
+							<input
+								type="password"
+								bind:value={authPassword}
+								autocomplete="new-password"
+								required
+								minlength="8"
+								placeholder="min 8 chars"
+								class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-3 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+							/>
+						</label>
 
-					<Button type="submit" class="w-full" disabled={authBusy}>
-						{authBusy ? 'Signing in...' : 'Sign In'}
-					</Button>
-				</form>
+						<label class="block space-y-1">
+							<span class="block text-xs text-[#8392a5]">Confirm password</span>
+							<input
+								type="password"
+								bind:value={authConfirm}
+								autocomplete="new-password"
+								required
+								minlength="8"
+								class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-3 font-mono text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
+							/>
+						</label>
+
+						<Button type="submit" size="default" class="mt-1 w-full" disabled={authBusy}>
+							{authBusy ? 'Creating account...' : 'Create account'}
+						</Button>
+					</form>
+				{:else}
+					<form class="space-y-3.5" onsubmit={handleLogin}>
+						{#if authError}
+							<div class="rounded-[3px] border border-[#59262c] bg-[#221114] px-3 py-2 text-xs text-[#df5a5a]">
+								{authError}
+							</div>
+						{/if}
+
+						<label class="block space-y-1">
+							<span class="block text-xs text-[#8392a5]">Username</span>
+							<input
+								type="text"
+								bind:value={authUsername}
+								autocomplete="username"
+								required
+								class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-3 font-mono text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
+							/>
+						</label>
+
+						<label class="block space-y-1">
+							<span class="block text-xs text-[#8392a5]">Password</span>
+							<input
+								type="password"
+								bind:value={authPassword}
+								autocomplete="current-password"
+								required
+								class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-3 font-mono text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
+							/>
+						</label>
+
+						<Button type="submit" size="default" class="mt-1 w-full" disabled={authBusy}>
+							{authBusy ? 'Signing in...' : 'Sign in'}
+						</Button>
+					</form>
+				{/if}
 			</div>
-		</main>
 
-		<footer class="mx-auto flex w-full max-w-6xl justify-end px-6 py-3">
-			<span
-				class="font-mono text-[10px] {health.status === 'unreachable'
-					? 'text-red-500/80'
-					: 'text-neutral-600'}"
-			>
-				{health.status === 'ok' ? `v${health.version}` : health.status}
-			</span>
-		</footer>
+			<div class="flex items-center justify-between border-t border-[#202938] bg-[#0f131a] px-6 py-2.5 font-mono text-[10px] text-[#8392a5]">
+				<span class="inline-flex items-center gap-1.5">
+					<span
+						class="h-1.5 w-1.5 rounded-full {health.status === 'ok'
+							? 'bg-[#38b27a]'
+							: health.status === 'unreachable'
+								? 'bg-[#df5a5a]'
+								: 'bg-[#d99b38]'}"
+					></span>
+					<span class={health.status === 'unreachable' ? 'text-[#df5a5a]' : ''}>
+						{health.status === 'ok' ? 'Connected' : health.status === 'unreachable' ? 'Unreachable' : health.status}
+					</span>
+				</span>
+				<span class="text-[#556477]">
+					{health.status === 'ok' ? `v${health.version}` : 'offline'}
+				</span>
+			</div>
+		</div>
 	</div>
 {:else}
-	<div class="flex min-h-screen flex-col bg-background text-foreground">
-		<header class="border-b bg-black">
-			<div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-3">
-				<div class="flex items-center gap-6">
-					<a href="/" class="text-lg font-bold tracking-tight">Deskix</a>
+	<div class="flex min-h-screen w-full bg-[#0b0e13] text-[#eaf0f6]">
+		<aside
+			class="sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[#202938] bg-[#0f131a] md:flex {railCollapsed
+				? 'w-[56px]'
+				: 'w-[208px]'}"
+		>
+			<div class="flex h-[44px] shrink-0 items-center border-b border-[#202938] {railCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'}">
+				{#if !railCollapsed}
+					<a href="/" class="truncate font-sans text-[14px] font-semibold tracking-tight text-[#eaf0f6]">
+						Deskix
+					</a>
+				{/if}
+				<button
+					type="button"
+					onclick={() => (railCollapsed = !railCollapsed)}
+					class="flex h-6 w-6 cursor-pointer items-center justify-center rounded-[3px] text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6]"
+					title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+					aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+				>
+					{#if railCollapsed}
+						<CaretRightIcon size={13} />
+					{:else}
+						<CaretLeftIcon size={13} />
+					{/if}
+				</button>
+			</div>
 
-					<nav class="flex items-center gap-1">
+			<nav class="flex flex-1 flex-col gap-1 p-2" aria-label="Primary">
+				<a
+					href="/"
+					title="Fleet ({onlineCount}/{railNodes.length} online)"
+					class="relative flex h-8 items-center rounded-[3px] border text-xs font-medium {railCollapsed
+						? 'justify-center px-0'
+						: 'justify-between px-2.5'} {isFleetActive
+						? 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]'
+						: 'border-transparent text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6]'}"
+				>
+					<span class="flex items-center gap-2.5">
+						<GraphIcon size={16} class="shrink-0" />
+						{#if !railCollapsed}
+							<span>Fleet</span>
+						{/if}
+					</span>
+					{#if !railCollapsed}
+						<span class="flex items-center gap-1.5">
+							{#if pendingCount > 0}
+								<span class="rounded-[2px] border border-[#543f1c] bg-[#1e170b] px-1 py-0 font-mono text-[9px] text-[#d99b38]">
+									{pendingCount}
+								</span>
+							{/if}
+							<span class="font-mono text-[10px] {isFleetActive ? 'text-[#7ebae4]' : 'text-[#556477]'}">
+								{onlineCount}/{railNodes.length}
+							</span>
+						</span>
+					{:else if pendingCount > 0}
+						<span class="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#d99b38]"></span>
+					{/if}
+				</a>
+
+				<a
+					href="/groups"
+					title="Groups"
+					class="flex h-8 items-center rounded-[3px] border text-xs font-medium {railCollapsed
+						? 'justify-center px-0'
+						: 'gap-2.5 px-2.5'} {isGroupsActive
+						? 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]'
+						: 'border-transparent text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6]'}"
+				>
+					<StackIcon size={16} class="shrink-0" />
+					{#if !railCollapsed}
+						<span>Groups</span>
+					{/if}
+				</a>
+
+				<a
+					href="/org"
+					title="Organization"
+					class="flex h-8 items-center rounded-[3px] border text-xs font-medium {railCollapsed
+						? 'justify-center px-0'
+						: 'gap-2.5 px-2.5'} {isOrgActive
+						? 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]'
+						: 'border-transparent text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6]'}"
+				>
+					<CubeIcon size={16} class="shrink-0" />
+					{#if !railCollapsed}
+						<span>Organization</span>
+					{/if}
+				</a>
+
+				<a
+					href="/audit"
+					title="Audit"
+					class="flex h-8 items-center rounded-[3px] border text-xs font-medium {railCollapsed
+						? 'justify-center px-0'
+						: 'gap-2.5 px-2.5'} {isAuditActive
+						? 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]'
+						: 'border-transparent text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6]'}"
+				>
+					<PulseIcon size={16} class="shrink-0" />
+					{#if !railCollapsed}
+						<span>Audit</span>
+					{/if}
+				</a>
+			</nav>
+
+			<div class="space-y-1 border-t border-[#202938] p-2">
+				<button
+					type="button"
+					title="Account ({auth.username ?? 'admin'})"
+					class="relative flex h-8 w-full cursor-pointer items-center rounded-[3px] text-xs text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6] {railCollapsed
+						? 'justify-center px-0'
+						: 'justify-between px-2.5'}"
+					onclick={() => (showAccount = true)}
+				>
+					<span class="flex min-w-0 items-center gap-2.5">
+						<UserIcon size={15} class="shrink-0" />
+						{#if !railCollapsed}
+							<span class="truncate font-mono text-[11px]">{auth.username ?? 'admin'}</span>
+						{/if}
+					</span>
+					<span
+						class="h-1.5 w-1.5 shrink-0 rounded-full {railCollapsed ? 'absolute top-1.5 right-1.5' : ''} {health.status === 'ok'
+							? 'bg-[#38b27a]'
+							: health.status === 'unreachable'
+								? 'bg-[#df5a5a]'
+								: 'bg-[#d99b38]'}"
+					></span>
+				</button>
+
+				<button
+					type="button"
+					title="Sign out"
+					aria-label="Sign out"
+					class="flex h-8 w-full cursor-pointer items-center rounded-[3px] text-xs text-[#8392a5] hover:bg-[#1a212e] hover:text-[#df5a5a] {railCollapsed
+						? 'justify-center px-0'
+						: 'gap-2.5 px-2.5'}"
+					onclick={handleSignOut}
+				>
+					<SignOutIcon size={15} class="shrink-0" />
+					{#if !railCollapsed}
+						<span>Sign out</span>
+					{/if}
+				</button>
+			</div>
+		</aside>
+
+		<div class="flex min-w-0 flex-1 flex-col">
+			<header class="sticky top-0 z-30 flex h-[44px] shrink-0 items-center justify-between gap-4 border-b border-[#202938] bg-[#0f131a] px-5">
+				<div class="flex min-w-0 items-center gap-3">
+					<a href="/" class="shrink-0 font-sans text-[14px] font-semibold tracking-tight text-[#eaf0f6] md:hidden">
+						Deskix
+					</a>
+
+					<div class="hidden min-w-0 items-center gap-2 text-xs md:flex">
+						<a href={sectionHref} class="font-medium text-[#eaf0f6] hover:text-[#7ebae4]">
+							{sectionLabel}
+						</a>
+						{#if pathname !== sectionHref}
+							<span class="text-[#556477]">/</span>
+							<span class="truncate font-mono text-[11px] text-[#8392a5]">
+								{pathname.split('/').pop()}
+							</span>
+						{/if}
+					</div>
+
+					<nav class="flex items-center gap-1 overflow-x-auto md:hidden">
 						<a
 							href="/"
-							class="border-b-2 px-2.5 py-1.5 text-xs transition-colors {isFleetActive
-								? 'border-foreground text-foreground'
-								: 'border-transparent text-muted-foreground hover:text-foreground'}"
+							class="rounded-[3px] px-2 py-1 text-xs font-medium {isFleetActive ? 'bg-[#132338] text-[#7ebae4]' : 'text-[#8392a5]'}"
 						>
 							Fleet
 						</a>
 						<a
 							href="/groups"
-							class="border-b-2 px-2.5 py-1.5 text-xs transition-colors {isGroupsActive
-								? 'border-foreground text-foreground'
-								: 'border-transparent text-muted-foreground hover:text-foreground'}"
+							class="rounded-[3px] px-2 py-1 text-xs font-medium {isGroupsActive ? 'bg-[#132338] text-[#7ebae4]' : 'text-[#8392a5]'}"
 						>
 							Groups
 						</a>
 						<a
 							href="/org"
-							class="border-b-2 px-2.5 py-1.5 text-xs transition-colors {isOrgActive
-								? 'border-foreground text-foreground'
-								: 'border-transparent text-muted-foreground hover:text-foreground'}"
+							class="rounded-[3px] px-2 py-1 text-xs font-medium {isOrgActive ? 'bg-[#132338] text-[#7ebae4]' : 'text-[#8392a5]'}"
 						>
 							Org
 						</a>
 						<a
 							href="/audit"
-							class="border-b-2 px-2.5 py-1.5 text-xs transition-colors {isAuditActive
-								? 'border-foreground text-foreground'
-								: 'border-transparent text-muted-foreground hover:text-foreground'}"
+							class="rounded-[3px] px-2 py-1 text-xs font-medium {isAuditActive ? 'bg-[#132338] text-[#7ebae4]' : 'text-[#8392a5]'}"
 						>
 							Audit
 						</a>
 					</nav>
 				</div>
 
-				<div class="flex items-center gap-2">
-					<Button variant="outline" size="sm" onclick={() => (showBindHelper = true)}>
-						Bind a Node
-					</Button>
-					<Button variant="ghost" size="sm" onclick={() => (showAccount = true)}>
-						{auth.username ?? 'Account'}
-					</Button>
-					<Button
-						variant="ghost"
-						size="sm"
-						class="text-muted-foreground hover:text-foreground"
-						onclick={handleSignOut}
-					>
-						Sign Out
-					</Button>
+				<div class="flex shrink-0 items-center gap-2.5">
+					<span class="hidden items-center gap-2 rounded-[3px] border border-[#202938] bg-[#080a0e] px-2.5 py-0.5 font-mono text-[10px] text-[#8392a5] sm:inline-flex">
+						<span
+							class="h-1.5 w-1.5 rounded-full {health.status === 'ok'
+								? 'bg-[#38b27a]'
+								: health.status === 'unreachable'
+									? 'bg-[#df5a5a]'
+									: 'bg-[#d99b38]'}"
+						></span>
+						<span>{health.status === 'ok' ? 'Connected' : health.status}</span>
+						{#if health.status === 'ok'}
+							<span class="text-[#556477]">v{health.version}</span>
+						{/if}
+					</span>
 				</div>
-			</div>
-		</header>
+			</header>
 
-		<main class="mx-auto w-full max-w-6xl flex-1 px-6 py-6">
-			{@render children()}
-		</main>
-
-		<footer class="mx-auto flex w-full max-w-6xl justify-end px-6 py-3">
-			<span
-				class="font-mono text-[10px] {health.status === 'unreachable'
-					? 'text-red-500/80'
-					: 'text-neutral-600'}"
-			>
-				{health.status === 'ok' ? `v${health.version}` : health.status}
-			</span>
-		</footer>
-	</div>
-
-	{#if showBindHelper}
-		<!-- svelte-ignore a11y_click_events_have_key_events -->
-		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div
-			class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4"
-			onclick={(e) => {
-				if (e.target === e.currentTarget) showBindHelper = false;
-			}}
-		>
-			<div
-				class="w-full max-w-lg border bg-[#050505]"
-				role="dialog"
-				aria-modal="true"
-				aria-label="Bind a Node"
-				tabindex="-1"
-			>
-				<div class="flex items-center justify-between border-b bg-black px-4 py-3">
-					<h2 class="text-sm font-semibold">Bind a Node</h2>
-					<Button variant="ghost" size="xs" onclick={() => (showBindHelper = false)}>
-						Close
-					</Button>
-				</div>
-
-				<div class="space-y-4 p-4">
-					<div class="space-y-2">
-						<div class="text-xs text-muted-foreground">
-							1. Run on the target NixOS machine:
-						</div>
-						<div class="flex items-center gap-2">
-							<pre class="min-w-0 flex-1 overflow-x-auto border bg-black px-3 py-2 font-mono text-xs">deskix bind {hostOrigin}</pre>
-							<Button
-								variant="outline"
-								size="xs"
-								onclick={() => copyBindCmd(`deskix bind ${hostOrigin}`, 'main')}
-							>
-								{copied === 'main' ? 'Copied' : 'Copy'}
-							</Button>
-						</div>
-					</div>
-
-					<div class="text-xs text-muted-foreground">
-						2. Match the 6-digit code printed in the terminal and approve the request on the <span class="text-foreground">Fleet</span> page.
-					</div>
-
-					<div class="flex items-center justify-between gap-2 border-t pt-3 text-[11px] text-muted-foreground">
-						<span>QEMU VM: <code class="font-mono text-neutral-300">deskix bind http://10.0.2.2:8080</code></span>
-						<Button
-							variant="ghost"
-							size="xs"
-							onclick={() => copyBindCmd('deskix bind http://10.0.2.2:8080', 'qemu')}
-						>
-							{copied === 'qemu' ? 'Copied' : 'Copy'}
-						</Button>
-					</div>
-				</div>
-			</div>
+			<main class="flex flex-1 flex-col">
+				{@render children()}
+			</main>
 		</div>
-	{/if}
+	</div>
 
 	<AccountModal
 		open={showAccount}
 		username={auth.username ?? 'admin'}
 		onClose={() => (showAccount = false)}
 		onLoggedOutAll={() => {
+			railNodes = [];
+			pendingCount = 0;
 			auth = { setup_required: false, authenticated: false, username: null };
 			authPassword = '';
 			authError = null;

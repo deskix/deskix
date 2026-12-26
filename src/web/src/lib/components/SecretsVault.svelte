@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { deleteSecret, listSecrets, setSecret } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { formatTime } from '#lib/policy.js';
 	import type { SecretMetaView } from '#lib/types.js';
@@ -127,159 +126,151 @@
 	}
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4 p-5">
 	{#if errorMsg}
-		<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
+		<div class="rounded-[3px] border border-[#59262c] bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">
 			{errorMsg}
 		</div>
 	{/if}
 
-	<Card.Root class="shadow-none">
-		<Card.Header class="border-b pb-3">
-			<Card.Title class="text-sm">Set Secret</Card.Title>
-		</Card.Header>
-		<Card.Content class="pt-4">
-			<form class="space-y-3" onsubmit={handleSubmit}>
-				<div class="grid gap-3 sm:grid-cols-2">
-					<label class="space-y-1">
-						<span class="block text-[11px] uppercase tracking-wider text-muted-foreground">
-							Name
-						</span>
+	<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
+		<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#202938] bg-[#0f131a] px-4 py-2.5">
+			<h2 class="text-xs font-semibold text-[#eaf0f6]">Add secret</h2>
+			<span class="rounded-[3px] border border-[#2a4a73] bg-[#132338] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4]">
+				RAM tmpfs /run/deskix-secrets/
+			</span>
+		</div>
+
+		<form class="space-y-4 p-4" onsubmit={handleSubmit}>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<label class="space-y-1">
+					<span class="block text-[11px] text-[#8392a5]">Name</span>
+					<input
+						type="text"
+						bind:value={name}
+						placeholder="wifi_psk"
+						class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+					/>
+				</label>
+
+				<div class="space-y-1">
+					<div class="flex items-center justify-between">
+						<span class="text-[11px] text-[#8392a5]">Value</span>
+						<button
+							type="button"
+							class="cursor-pointer text-[11px] text-[#8392a5] hover:text-[#7ebae4]"
+							onclick={() => (reveal = !reveal)}
+						>
+							{reveal ? 'Hide' : 'Show'}
+						</button>
+					</div>
+					{#if reveal}
 						<input
 							type="text"
-							bind:value={name}
-							placeholder="wifi_psk"
-							class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
+							bind:value={value}
+							autocomplete="off"
+							placeholder="secret value"
+							class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
 						/>
-					</label>
-
-					<div class="space-y-1">
-						<div class="flex items-center justify-between">
-							<span class="text-[11px] uppercase tracking-wider text-muted-foreground">
-								Value
-							</span>
-							<button
-								type="button"
-								class="text-[10px] text-muted-foreground hover:text-foreground"
-								onclick={() => (reveal = !reveal)}
-							>
-								{reveal ? 'hide' : 'show'}
-							</button>
-						</div>
-						{#if reveal}
-							<input
-								type="text"
-								bind:value={value}
-								autocomplete="off"
-								placeholder="secret value"
-								class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
-							/>
-						{:else}
-							<input
-								type="password"
-								bind:value={value}
-								autocomplete="new-password"
-								placeholder="********"
-								class="h-8 w-full border bg-black px-2.5 font-mono text-xs outline-none focus:border-ring"
-							/>
-						{/if}
-					</div>
+					{:else}
+						<input
+							type="password"
+							bind:value={value}
+							autocomplete="new-password"
+							placeholder="********"
+							class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:border-[#7ebae4]"
+						/>
+					{/if}
 				</div>
+			</div>
 
-				<div class="flex justify-end">
-					<Button type="submit" size="sm" disabled={saving}>
-						{saving ? 'Saving…' : 'Save Secret'}
-					</Button>
-				</div>
-			</form>
-		</Card.Content>
-	</Card.Root>
+			<div class="flex justify-end">
+				<Button type="submit" size="sm" disabled={saving}>
+					{saving ? 'Saving...' : 'Save secret'}
+				</Button>
+			</div>
+		</form>
+	</section>
 
-	<Card.Root class="shadow-none">
-		<Card.Header class="border-b pb-3">
-			<Card.Title class="text-sm">Secrets</Card.Title>
-		</Card.Header>
-		<Card.Content class="p-0">
-			{#if secrets.length === 0}
-				<div class="py-8 text-center text-xs text-muted-foreground">
-					No secrets configured.
-				</div>
-			{:else}
-				<Table.Root>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head>Name</Table.Head>
-							<Table.Head>Mount Path</Table.Head>
-							<Table.Head>Updated</Table.Head>
-							<Table.Head class="text-right"></Table.Head>
+	<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
+		<div class="border-b border-[#202938] bg-[#0f131a] px-4 py-2.5 text-xs font-semibold text-[#eaf0f6]">
+			Active secrets ({secrets.length})
+		</div>
+		{#if secrets.length === 0}
+			<div class="py-10 text-center text-xs text-[#556477]">No secrets configured</div>
+		{:else}
+			<Table.Root>
+				<Table.Header class="border-b border-[#202938] bg-[#0b0e13]">
+					<Table.Row class="hover:bg-transparent">
+						<Table.Head class="h-8 px-4 text-[11px] font-medium text-[#8392a5]">Name</Table.Head>
+						<Table.Head class="h-8 text-[11px] font-medium text-[#8392a5]">Mount path</Table.Head>
+						<Table.Head class="h-8 text-[11px] font-medium text-[#8392a5]">Updated</Table.Head>
+						<Table.Head class="h-8 px-4 text-right"></Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each secrets as s (s.id)}
+						<Table.Row class="border-b border-[#202938] last:border-b-0 hover:bg-[#1a212e]">
+							<Table.Cell class="px-4 py-2.5 font-mono text-xs text-[#eaf0f6]">{s.name}</Table.Cell>
+							<Table.Cell class="py-2.5 font-mono text-xs text-[#7ebae4]">
+								/run/deskix-secrets/{s.name}
+							</Table.Cell>
+							<Table.Cell class="py-2.5 font-mono text-[11px] text-[#8392a5]">
+								{formatTime(s.updated_at)}
+							</Table.Cell>
+							<Table.Cell class="px-4 py-2.5 text-right">
+								<Button
+									variant="ghost"
+									size="xs"
+									class="hover:text-[#df5a5a]"
+									disabled={deletingId === s.id}
+									onclick={() => handleDelete(s)}
+								>
+									Delete
+								</Button>
+							</Table.Cell>
 						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{#each secrets as s (s.id)}
-							<Table.Row>
-								<Table.Cell class="font-mono text-xs">{s.name}</Table.Cell>
-								<Table.Cell class="font-mono text-xs text-muted-foreground">
-									/run/deskix-secrets/{s.name}
-								</Table.Cell>
-								<Table.Cell class="text-xs text-muted-foreground">
-									{formatTime(s.updated_at)}
-								</Table.Cell>
-								<Table.Cell class="text-right">
-									<Button
-										variant="ghost"
-										size="xs"
-										class="text-muted-foreground hover:text-destructive"
-										disabled={deletingId === s.id}
-										onclick={() => handleDelete(s)}
-									>
-										Delete
-									</Button>
-								</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			{/if}
-		</Card.Content>
-	</Card.Root>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+		{/if}
+	</section>
 
 	{#if inheritedRows.length > 0}
-		<Card.Root class="shadow-none">
-			<Card.Header class="border-b pb-3">
-				<Card.Title class="text-sm text-muted-foreground">Inherited Secrets</Card.Title>
-			</Card.Header>
-			<Card.Content class="p-0">
-				<Table.Root>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head>Name</Table.Head>
-							<Table.Head>Mount Path</Table.Head>
-							<Table.Head>Source</Table.Head>
+		<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
+			<div class="border-b border-[#202938] bg-[#0f131a] px-4 py-2.5 text-xs font-semibold text-[#eaf0f6]">
+				Inherited secrets ({inheritedRows.length})
+			</div>
+			<Table.Root>
+				<Table.Header class="border-b border-[#202938] bg-[#0b0e13]">
+					<Table.Row class="hover:bg-transparent">
+						<Table.Head class="h-8 px-4 text-[11px] font-medium text-[#8392a5]">Name</Table.Head>
+						<Table.Head class="h-8 text-[11px] font-medium text-[#8392a5]">Mount path</Table.Head>
+						<Table.Head class="h-8 px-4 text-[11px] font-medium text-[#8392a5]">Source</Table.Head>
+					</Table.Row>
+				</Table.Header>
+				<Table.Body>
+					{#each inheritedRows as s (s.id)}
+						<Table.Row class="border-b border-[#202938] last:border-b-0">
+							<Table.Cell class="px-4 py-2.5 font-mono text-xs text-[#8392a5]">{s.name}</Table.Cell>
+							<Table.Cell class="py-2.5 font-mono text-xs text-[#556477]">
+								/run/deskix-secrets/{s.name}
+							</Table.Cell>
+							<Table.Cell class="px-4 py-2.5">
+								{#if s.overridden}
+									<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
+										Overridden
+									</span>
+								{:else}
+									<span class="inline-flex items-center gap-1 rounded-[3px] border px-1.5 py-0.5 text-[10px] {s.source === 'org' ? 'border-[#2c4673] bg-[#0e192b] text-[#9eb5d9]' : 'border-[#2a4a73] bg-[#0f1f33] text-[#8fc4e8]'}">
+										{s.source}
+									</span>
+								{/if}
+							</Table.Cell>
 						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{#each inheritedRows as s (s.id)}
-							<Table.Row>
-								<Table.Cell class="font-mono text-xs text-muted-foreground">{s.name}</Table.Cell>
-								<Table.Cell class="font-mono text-xs text-muted-foreground">
-									/run/deskix-secrets/{s.name}
-								</Table.Cell>
-								<Table.Cell>
-									{#if s.overridden}
-										<span class="border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400">
-											overridden
-										</span>
-									{:else}
-										<span class="border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-											{s.source}
-										</span>
-									{/if}
-								</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			</Card.Content>
-		</Card.Root>
+					{/each}
+				</Table.Body>
+			</Table.Root>
+		</section>
 	{/if}
 </div>

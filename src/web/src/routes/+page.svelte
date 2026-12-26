@@ -3,36 +3,103 @@
 	import {
 		approveBinding,
 		deleteNode,
+		getOrg,
 		listBindings,
 		listGroups,
 		listNodes,
-		rejectBinding
+		rejectBinding,
+		rollbackNode
 	} from '#lib/api.js';
+	import FleetTopology from '#lib/components/FleetTopology.svelte';
+	import MeterBar from '#lib/components/MeterBar.svelte';
+	import Sparkline from '#lib/components/Sparkline.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import ArrowCounterClockwiseIcon from 'phosphor-svelte/lib/ArrowCounterClockwiseIcon';
+	import ArrowSquareOutIcon from 'phosphor-svelte/lib/ArrowSquareOutIcon';
+	import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
+	import XIcon from 'phosphor-svelte/lib/XIcon';
 	import { formatBindCode, formatUptime, pct, shortGen } from '#lib/policy.js';
-	import type { GroupView, NodeView, PendingBindingView } from '#lib/types.js';
+	import type { GroupView, NodeView, OrgSettingsView, PendingBindingView } from '#lib/types.js';
 
+	const HISTORY_LIMIT = 24;
+
+	let org = $state<OrgSettingsView | null>(null);
 	let nodes = $state<NodeView[]>([]);
 	let bindings = $state<PendingBindingView[]>([]);
 	let groups = $state<GroupView[]>([]);
 	let selectedGroupByBind = $state<Record<string, string>>({});
 	let busyIds = $state<Record<string, boolean>>({});
+	let telemetryHistory = $state<Record<string, { cpu: number[]; ram: number[] }>>({});
+	let selectedNodeId = $state<string | null>(null);
+	let inspectorBusy = $state(false);
+	let inspectorNotice = $state<string | null>(null);
+	let filterQuery = $state('');
+	let filterEl = $state<HTMLInputElement | null>(null);
 	let errorMsg = $state<string | null>(null);
 
 	const onlineCount = $derived(nodes.filter((n) => n.status === 'online').length);
+	const syncingCount = $derived(
+		nodes.filter(
+			(n) => Boolean(n.desired_store_path) && n.desired_store_path !== n.current_store_path
+		).length
+	);
+	const syncedCount = $derived(
+		nodes.filter((n) => {
+			const active = n.current_store_path || n.telemetry.active_generation;
+			const managed = Boolean(active) && active !== 'unmanaged';
+			const matchesDesired = !n.desired_store_path || n.desired_store_path === n.current_store_path;
+			return managed && matchesDesired;
+		}).length
+	);
+	const convergencePct = $derived(
+		nodes.length > 0 ? Math.round((syncedCount / nodes.length) * 100) : 0
+	);
+
+	const selectedNode = $derived(
+		selectedNodeId ? (nodes.find((n) => n.id === selectedNodeId) ?? null) : null
+	);
+
+	const filteredNodes = $derived.by(() => {
+		const q = filterQuery.trim().toLowerCase();
+		if (!q) return nodes;
+		return nodes.filter(
+			(n) =>
+				n.hostname.toLowerCase().includes(q) ||
+				n.group_id.toLowerCase().includes(q) ||
+				n.status.toLowerCase().includes(q)
+		);
+	});
 
 	async function refreshAll() {
 		try {
-			const [nList, bList, gList] = await Promise.all([
+			const [nList, bList, gList, oData] = await Promise.all([
 				listNodes(),
 				listBindings(),
-				listGroups()
+				listGroups(),
+				getOrg().catch(() => null)
 			]);
 			nodes = nList;
 			bindings = bList;
 			groups = gList;
+			if (oData) org = oData;
+
+			const nextHistory: Record<string, { cpu: number[]; ram: number[] }> = { ...telemetryHistory };
+			for (const n of nList) {
+				const prev = nextHistory[n.id] ?? { cpu: [], ram: [] };
+				const cpuVal = Math.min(100, Math.round(n.telemetry.cpu_percent));
+				const ramVal = pct(n.telemetry.ram_used_mb, n.telemetry.ram_total_mb);
+				nextHistory[n.id] = {
+					cpu: [...prev.cpu, cpuVal].slice(-HISTORY_LIMIT),
+					ram: [...prev.ram, ramVal].slice(-HISTORY_LIMIT)
+				};
+			}
+			telemetryHistory = nextHistory;
+
+			if (selectedNodeId && !nList.some((n) => n.id === selectedNodeId)) {
+				selectedNodeId = null;
+			}
+
 			for (const b of bList) {
 				if (!selectedGroupByBind[b.id]) {
 					selectedGroupByBind[b.id] = 'default';
@@ -42,6 +109,25 @@
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : 'failed to load fleet';
 		}
+	}
+
+	async function handleInspectorRollback(node: NodeView) {
+		inspectorBusy = true;
+		inspectorNotice = null;
+		try {
+			const res = await rollbackNode(node.id);
+			inspectorNotice = `Rollback queued -> ${shortGen(res.store_path)}`;
+			await refreshAll();
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : 'rollback failed';
+		} finally {
+			inspectorBusy = false;
+		}
+	}
+
+	function selectNode(nodeId: string) {
+		inspectorNotice = null;
+		selectedNodeId = selectedNodeId === nodeId ? null : nodeId;
 	}
 
 	async function handleApprove(bindingId: string) {
@@ -82,6 +168,18 @@
 		}
 	}
 
+	function onKeydown(e: KeyboardEvent) {
+		if (e.metaKey || e.ctrlKey || e.altKey) return;
+		const el = e.target as HTMLElement | null;
+		if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable)) {
+			return;
+		}
+		if (e.key === '/') {
+			e.preventDefault();
+			filterEl?.focus();
+		}
+	}
+
 	onMount(() => {
 		void refreshAll();
 		const timer = setInterval(() => void refreshAll(), 2000);
@@ -89,227 +187,427 @@
 	});
 </script>
 
-<div class="space-y-6">
+<svelte:window onkeydown={onKeydown} />
+
+<div class="flex flex-1 flex-col">
+	<div class="flex flex-wrap items-center justify-between gap-4 border-b border-[#202938] bg-[#0f131a]/70 px-5 py-2.5">
+		<div class="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+			<h1 class="font-sans text-sm font-semibold text-[#eaf0f6]">Fleet</h1>
+			<div class="flex flex-wrap items-center gap-3 text-[11px] text-[#8392a5]">
+				<span class="inline-flex items-center gap-1.5">
+					<span class="h-1.5 w-1.5 rounded-full {onlineCount > 0 ? 'bg-[#38b27a]' : 'bg-[#4c5b6e]'}"></span>
+					<span>Online</span>
+					<span class="font-mono text-[#eaf0f6]">{onlineCount}/{nodes.length}</span>
+				</span>
+				<span class="h-3 w-px bg-[#202938]" aria-hidden="true"></span>
+				<span class="inline-flex items-center gap-1.5">
+					<span>Converged</span>
+					<span class="font-mono {nodes.length > 0 && convergencePct === 100 ? 'text-[#38b27a]' : 'text-[#eaf0f6]'}">
+						{convergencePct}%
+					</span>
+				</span>
+				{#if syncingCount > 0}
+					<span class="h-3 w-px bg-[#202938]" aria-hidden="true"></span>
+					<span class="inline-flex items-center gap-1.5 text-[#d99b38]">
+						<span>Switching</span>
+						<span class="font-mono">{syncingCount}</span>
+					</span>
+				{/if}
+				{#if bindings.length > 0}
+					<span class="h-3 w-px bg-[#202938]" aria-hidden="true"></span>
+					<span class="inline-flex items-center gap-1.5 text-[#d99b38]">
+						<span>Bind queue</span>
+						<span class="font-mono">{bindings.length}</span>
+					</span>
+				{/if}
+			</div>
+		</div>
+
+		<div class="relative">
+			<MagnifyingGlassIcon size={13} class="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[#556477]" />
+			<input
+				bind:this={filterEl}
+				type="text"
+				bind:value={filterQuery}
+				placeholder="Filter nodes... (/)"
+				class="h-7 w-56 rounded-[3px] border border-[#2c394d] bg-[#080a0e] pr-2.5 pl-8 font-mono text-[11px] text-[#eaf0f6] outline-none placeholder:font-sans placeholder:text-[#556477] focus:border-[#7ebae4]"
+			/>
+		</div>
+	</div>
+
 	{#if errorMsg}
-		<div class="border border-destructive/50 px-4 py-3 text-xs text-destructive">
+		<div class="border-b border-[#59262c] bg-[#221114] px-5 py-2 text-xs text-[#df5a5a]">
 			{errorMsg}
 		</div>
 	{/if}
 
-	<div class="grid gap-4 sm:grid-cols-3">
-		<Card.Root class="shadow-none">
-			<Card.Header class="pb-2">
-				<Card.Description>Nodes</Card.Description>
-				<Card.Title class="font-mono text-3xl font-bold">{nodes.length}</Card.Title>
-			</Card.Header>
-		</Card.Root>
-		<Card.Root class="shadow-none">
-			<Card.Header class="pb-2">
-				<Card.Description>Online</Card.Description>
-				<Card.Title class="font-mono text-3xl font-bold text-emerald-500">{onlineCount}</Card.Title>
-			</Card.Header>
-		</Card.Root>
-		<Card.Root class="shadow-none">
-			<Card.Header class="pb-2">
-				<Card.Description>Pending</Card.Description>
-				<Card.Title class="font-mono text-3xl font-bold {bindings.length > 0 ? 'text-amber-500' : ''}">
-					{bindings.length}
-				</Card.Title>
-			</Card.Header>
-		</Card.Root>
-	</div>
-
-	{#if bindings.length > 0}
-		<Card.Root class="border-amber-500/40 shadow-none">
-			<Card.Header class="pb-3">
-				<Card.Title class="text-base">Bind Requests</Card.Title>
-			</Card.Header>
-			<Card.Content class="space-y-3">
-				{#each bindings as b (b.id)}
-					<div class="flex flex-col justify-between gap-4 border bg-black p-4 sm:flex-row sm:items-center">
-						<div class="space-y-1">
-							<div class="flex items-center gap-3">
-								<span class="font-semibold">{b.hostname}</span>
-								<span class="border border-amber-500/40 px-2.5 py-0.5 font-mono text-sm font-bold tracking-wider text-amber-400">
-									{formatBindCode(b.bind_code)}
-								</span>
-							</div>
-							<p class="font-mono text-xs text-muted-foreground">
-								{b.hardware.os_version} / {b.hardware.arch} / {b.hardware.cpu_cores}c / {Math.round(b.hardware.total_ram_mb / 1024)}G
-							</p>
-						</div>
-
-						<div class="flex flex-wrap items-center gap-2">
-							<select
-								bind:value={selectedGroupByBind[b.id]}
-								class="h-8 border bg-black px-2.5 text-xs"
-							>
-								{#each groups as g (g.id)}
-									<option value={g.id}>{g.name}</option>
-								{/each}
-							</select>
-							<Button
-								size="sm"
-								disabled={busyIds[b.id]}
-								onclick={() => handleApprove(b.id)}
-							>
-								Approve
-							</Button>
-							<Button
-								size="sm"
-								variant="ghost"
-								disabled={busyIds[b.id]}
-								onclick={() => handleReject(b.id)}
-							>
-								Reject
-							</Button>
-						</div>
-					</div>
-				{/each}
-			</Card.Content>
-		</Card.Root>
-	{/if}
-
-	<Card.Root class="shadow-none">
-		<Card.Header class="pb-3">
-			<Card.Title class="text-base">Fleet</Card.Title>
-		</Card.Header>
-		<Card.Content>
-			{#if nodes.length === 0}
-				<div class="py-10 text-center text-xs text-muted-foreground">
-					No nodes bound.
+	<div class="flex-1 space-y-4 p-5">
+		{#if bindings.length > 0}
+			<section class="overflow-hidden rounded-[4px] border border-[#543f1c] bg-[#1a150c]">
+				<div class="flex flex-wrap items-center justify-between gap-2 border-b border-[#543f1c]/70 px-4 py-2 text-xs">
+					<span class="inline-flex items-center gap-2 font-medium text-[#d99b38]">
+						<span class="h-1.5 w-1.5 rounded-full bg-[#d99b38]"></span>
+						Bind requests ({bindings.length})
+					</span>
+					<span class="text-[11px] text-[#8392a5]">Verify 6-digit code before approving</span>
 				</div>
-			{:else}
-				<Table.Root>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head>Node</Table.Head>
-							<Table.Head>System</Table.Head>
-							<Table.Head>CPU</Table.Head>
-							<Table.Head>Memory</Table.Head>
-							<Table.Head>Disk (/)</Table.Head>
-							<Table.Head>Generation</Table.Head>
-							<Table.Head class="text-right"></Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
-						{#each nodes as node (node.id)}
-							{@const cpuPct = Math.min(100, Math.round(node.telemetry.cpu_percent))}
-							{@const ramPct = pct(node.telemetry.ram_used_mb, node.telemetry.ram_total_mb)}
-							{@const diskPct = pct(node.telemetry.disk_used_gb, node.telemetry.disk_total_gb)}
-							{@const isSyncing =
-								Boolean(node.desired_store_path) &&
-								node.desired_store_path !== node.current_store_path}
-							<Table.Row>
-								<Table.Cell>
-									<div class="flex items-center gap-2.5">
-										<span
-											class="h-2 w-2 rounded-full {node.status === 'online'
-												? 'bg-emerald-500'
-												: 'bg-neutral-600'}"
-										></span>
-										<div>
-											<div class="flex items-center gap-2">
-												<a
-													href="/nodes/{node.id}"
-													class="font-medium hover:underline"
-												>
-													{node.hostname}
-												</a>
-												<span
-													class="text-[10px] {node.status === 'online'
-														? 'text-emerald-500'
-														: 'text-neutral-500'}"
-												>
-													{node.status}
-												</span>
-											</div>
-											<div class="font-mono text-xs text-muted-foreground">
-												<a href="/groups/{node.group_id}" class="hover:text-foreground hover:underline">
-													{node.group_id}
-												</a>
-												/ {formatUptime(node.telemetry.uptime_secs)}
+
+				<div class="divide-y divide-[#543f1c]/50">
+					{#each bindings as b (b.id)}
+						<div class="flex flex-col justify-between gap-3 bg-[#141923]/80 px-4 py-3 sm:flex-row sm:items-center">
+							<div class="flex flex-wrap items-center gap-4">
+								<code class="rounded-[3px] border border-[#543f1c] bg-[#080a0e] px-3 py-1 font-mono text-base font-semibold tracking-[0.22em] text-[#d99b38]">
+									{formatBindCode(b.bind_code)}
+								</code>
+								<div class="space-y-0.5">
+									<div class="font-mono text-xs font-medium text-[#eaf0f6]">{b.hostname}</div>
+									<div class="font-mono text-[11px] text-[#8392a5]">
+										{b.hardware.os_version} / {b.hardware.arch} / {b.hardware.cpu_cores}c / {Math.round(b.hardware.total_ram_mb / 1024)}G
+									</div>
+								</div>
+							</div>
+
+							<div class="flex flex-wrap items-center gap-2">
+								<select
+									bind:value={selectedGroupByBind[b.id]}
+									class="h-7 rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
+								>
+									{#each groups as g (g.id)}
+										<option value={g.id}>{g.name}</option>
+									{/each}
+								</select>
+								<Button size="sm" disabled={busyIds[b.id]} onclick={() => handleApprove(b.id)}>
+									Approve
+								</Button>
+								<Button size="sm" variant="ghost" disabled={busyIds[b.id]} onclick={() => handleReject(b.id)}>
+									Reject
+								</Button>
+							</div>
+						</div>
+					{/each}
+				</div>
+			</section>
+		{/if}
+
+		<FleetTopology
+			{org}
+			{groups}
+			{nodes}
+			{selectedNodeId}
+			onSelectNode={selectNode}
+		/>
+
+		{#if nodes.length === 0}
+			<div class="rounded-[4px] border border-dashed border-[#2c394d] bg-[#0f131a] py-16 text-center">
+				<div class="text-sm font-medium text-[#8392a5]">No nodes bound</div>
+				<div class="mt-1 text-xs text-[#556477]">
+					Run <code class="font-mono text-[#8392a5]">deskix bind &lt;server-url&gt;</code> on a NixOS host.
+				</div>
+			</div>
+		{:else if filteredNodes.length === 0}
+			<div class="rounded-[4px] border border-[#202938] bg-[#141923] py-14 text-center text-xs text-[#8392a5]">
+				No nodes match "{filterQuery}".
+			</div>
+		{:else}
+			<div class="grid items-start gap-4 {selectedNode ? 'xl:grid-cols-[1fr_360px]' : ''}">
+				<div class="overflow-x-auto rounded-[4px] border border-[#202938] bg-[#141923]">
+					<Table.Root>
+						<Table.Header class="border-b border-[#202938] bg-[#0f131a]">
+							<Table.Row class="hover:bg-transparent">
+								<Table.Head class="h-9 px-4 text-[11px] font-medium text-[#8392a5]">Node</Table.Head>
+								<Table.Head class="h-9 text-[11px] font-medium text-[#8392a5]">Lineage</Table.Head>
+								<Table.Head class="h-9 text-[11px] font-medium text-[#8392a5]">Closure state</Table.Head>
+								<Table.Head class="h-9 text-[11px] font-medium text-[#8392a5]">Telemetry</Table.Head>
+								<Table.Head class="h-9 px-4 text-right text-[11px] font-medium text-[#8392a5]">Actions</Table.Head>
+							</Table.Row>
+						</Table.Header>
+						<Table.Body>
+							{#each filteredNodes as node (node.id)}
+								{@const cpuPct = Math.min(100, Math.round(node.telemetry.cpu_percent))}
+								{@const ramPct = pct(node.telemetry.ram_used_mb, node.telemetry.ram_total_mb)}
+								{@const diskPct = pct(node.telemetry.disk_used_gb, node.telemetry.disk_total_gb)}
+								{@const activeGen = node.current_store_path || node.telemetry.active_generation}
+								{@const isUnmanaged = !activeGen || activeGen === 'unmanaged'}
+								{@const isSyncing =
+									Boolean(node.desired_store_path) &&
+									node.desired_store_path !== node.current_store_path}
+								{@const isSelected = selectedNodeId === node.id}
+								{@const cpuHist = telemetryHistory[node.id]?.cpu ?? [cpuPct]}
+								<Table.Row
+									onclick={() => selectNode(node.id)}
+									class="cursor-pointer border-b border-[#202938] border-l-2 last:border-b-0 {isSelected
+										? 'border-l-[#7ebae4] bg-[#132338]/70 hover:bg-[#132338]/85'
+										: 'border-l-transparent hover:bg-[#1a212e]'}"
+								>
+									<Table.Cell class="px-4 py-3">
+										<div class="flex items-start gap-2.5">
+											<span
+												class="mt-1.5 h-2 w-2 shrink-0 rounded-full {isSyncing
+													? 'bg-[#d99b38]'
+													: node.status === 'online'
+														? 'bg-[#38b27a]'
+														: 'bg-[#4c5b6e]'}"
+											></span>
+											<div class="space-y-0.5">
+												<div class="flex items-center gap-2">
+													<a
+														href="/nodes/{node.id}"
+														onclick={(e) => e.stopPropagation()}
+														class="font-mono text-xs font-medium text-[#eaf0f6] hover:text-[#7ebae4]"
+													>
+														{node.hostname}
+													</a>
+													<span class="text-[10px] {node.status === 'online' ? 'text-[#38b27a]' : 'text-[#8392a5]'}">
+														{node.status}
+													</span>
+												</div>
+												<div class="font-mono text-[10px] text-[#556477]">
+													{node.hardware.os_version} / {node.hardware.cpu_cores}c / up {formatUptime(node.telemetry.uptime_secs)}
+												</div>
 											</div>
 										</div>
-									</div>
-								</Table.Cell>
+									</Table.Cell>
 
-								<Table.Cell class="text-xs text-muted-foreground">
-									<div class="text-foreground">{node.hardware.os_version}</div>
-									<div class="font-mono">{node.hardware.cpu_cores}c / {node.hardware.arch}</div>
-								</Table.Cell>
-
-								<Table.Cell class="w-28">
-									<div class="font-mono text-xs">{node.telemetry.cpu_percent.toFixed(1)}%</div>
-									<div class="mt-1.5 h-1 w-full overflow-hidden bg-neutral-800">
-										<div
-											class="h-full transition-all {cpuPct >= 85 ? 'bg-amber-500' : 'bg-neutral-300'}"
-											style="width: {cpuPct}%"
-										></div>
-									</div>
-								</Table.Cell>
-
-								<Table.Cell class="w-36">
-									<div class="font-mono text-xs">
-										{node.telemetry.ram_used_mb} / {node.telemetry.ram_total_mb} MB
-									</div>
-									<div class="mt-1.5 h-1 w-full overflow-hidden bg-neutral-800">
-										<div
-											class="h-full transition-all {ramPct >= 85 ? 'bg-amber-500' : 'bg-neutral-300'}"
-											style="width: {ramPct}%"
-										></div>
-									</div>
-								</Table.Cell>
-
-								<Table.Cell class="w-36">
-									<div class="font-mono text-xs">
-										{node.telemetry.disk_used_gb.toFixed(1)} / {node.telemetry.disk_total_gb.toFixed(1)} GB
-									</div>
-									<div class="mt-1.5 h-1 w-full overflow-hidden bg-neutral-800">
-										<div
-											class="h-full transition-all {diskPct >= 85 ? 'bg-red-500' : 'bg-neutral-300'}"
-											style="width: {diskPct}%"
-										></div>
-									</div>
-								</Table.Cell>
-
-								<Table.Cell>
-									<div class="flex items-center gap-1.5">
-										<code
-											title={node.telemetry.active_generation}
-											class="border bg-black px-2 py-0.5 font-mono text-xs text-neutral-300"
+									<Table.Cell class="py-3">
+										<a
+											href="/groups/{node.group_id}"
+											onclick={(e) => e.stopPropagation()}
+											class="rounded-[3px] border border-[#2a4a73] bg-[#132338] px-2 py-0.5 font-mono text-[10px] text-[#7ebae4] hover:bg-[#182e4a]"
 										>
-											{shortGen(node.telemetry.active_generation)}
-										</code>
-										{#if isSyncing}
-											<span class="border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400">
-												Syncing
-											</span>
-										{/if}
-									</div>
-								</Table.Cell>
+											{node.group_id}
+										</a>
+									</Table.Cell>
 
-								<Table.Cell class="text-right">
-									<div class="flex items-center justify-end gap-1">
-										<Button href="/nodes/{node.id}" size="xs" variant="outline">
-											Configure
-										</Button>
-										<Button
-											size="xs"
-											variant="ghost"
-											class="text-muted-foreground hover:text-destructive"
-											disabled={busyIds[node.id]}
-											onclick={() => handleUnbind(node)}
-										>
-											Unbind
-										</Button>
+									<Table.Cell class="py-3">
+										<div class="flex flex-wrap items-center gap-1.5">
+											{#if isSyncing}
+												<span class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 text-[10px] font-medium text-[#d99b38]">
+													Switching
+												</span>
+												<code
+													title={activeGen}
+													class="rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0.5 font-mono text-[10px] text-[#8392a5]"
+												>
+													{shortGen(activeGen)}
+												</code>
+												<span class="font-mono text-[10px] text-[#d99b38]">-&gt;</span>
+												<code
+													title={node.desired_store_path}
+													class="rounded-[3px] border border-[#543f1c] bg-[#1e170b] px-1.5 py-0.5 font-mono text-[10px] text-[#d99b38]"
+												>
+													{shortGen(node.desired_store_path)}
+												</code>
+											{:else if isUnmanaged}
+												<span class="rounded-[3px] border border-[#202938] bg-[#0f131a] px-1.5 py-0.5 text-[10px] font-medium text-[#8392a5]">
+													Unmanaged
+												</span>
+											{:else}
+												<span class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-1.5 py-0.5 text-[10px] font-medium text-[#38b27a]">
+													Synced
+												</span>
+												<code
+													title={activeGen}
+													class="rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0.5 font-mono text-[10px] text-[#7ebae4]"
+												>
+													{shortGen(activeGen)}
+												</code>
+											{/if}
+										</div>
+									</Table.Cell>
+
+									<Table.Cell class="py-3">
+										<div class="flex items-center gap-4 font-mono text-[10px]">
+											<div class="flex items-center gap-2">
+												<Sparkline values={cpuHist} width={52} height={18} label="CPU" />
+												<div class="w-8 text-right">
+													<div class="text-[9px] text-[#556477]">CPU</div>
+													<div class={cpuPct >= 95 ? 'text-[#df5a5a]' : cpuPct >= 85 ? 'text-[#d99b38]' : 'text-[#c2cedb]'}>{cpuPct}%</div>
+												</div>
+											</div>
+
+											<div class="space-y-1">
+												<div class="flex items-center justify-between gap-2">
+													<span class="text-[#556477]">RAM</span>
+													<span class={ramPct >= 95 ? 'text-[#df5a5a]' : ramPct >= 85 ? 'text-[#d99b38]' : 'text-[#c2cedb]'}>{ramPct}%</span>
+												</div>
+												<MeterBar percent={ramPct} warnAt={85} dangerAt={95} widthClass="w-11" />
+											</div>
+
+											<div class="space-y-1">
+												<div class="flex items-center justify-between gap-2">
+													<span class="text-[#556477]">DSK</span>
+													<span class={diskPct >= 85 ? 'text-[#df5a5a]' : diskPct >= 75 ? 'text-[#d99b38]' : 'text-[#c2cedb]'}>{diskPct}%</span>
+												</div>
+												<MeterBar percent={diskPct} warnAt={75} dangerAt={85} widthClass="w-11" />
+											</div>
+										</div>
+									</Table.Cell>
+
+									<Table.Cell class="px-4 py-3 text-right">
+										<div class="flex items-center justify-end gap-1.5">
+											<Button
+												size="xs"
+												variant={isSelected ? 'secondary' : 'outline'}
+												onclick={(e: MouseEvent) => {
+													e.stopPropagation();
+													selectNode(node.id);
+												}}
+											>
+												{isSelected ? 'Inspecting' : 'Inspect'}
+											</Button>
+											<Button
+												href="/nodes/{node.id}"
+												size="xs"
+												variant="ghost"
+												onclick={(e: MouseEvent) => e.stopPropagation()}
+											>
+												Open
+											</Button>
+										</div>
+									</Table.Cell>
+								</Table.Row>
+							{/each}
+						</Table.Body>
+					</Table.Root>
+				</div>
+
+				{#if selectedNode}
+					{@const sCpu = Math.min(100, Math.round(selectedNode.telemetry.cpu_percent))}
+					{@const sRam = pct(selectedNode.telemetry.ram_used_mb, selectedNode.telemetry.ram_total_mb)}
+					{@const sDisk = pct(selectedNode.telemetry.disk_used_gb, selectedNode.telemetry.disk_total_gb)}
+					{@const sActive = selectedNode.current_store_path || selectedNode.telemetry.active_generation}
+					{@const sSwitching =
+						Boolean(selectedNode.desired_store_path) &&
+						selectedNode.desired_store_path !== selectedNode.current_store_path}
+					{@const sHist = telemetryHistory[selectedNode.id] ?? { cpu: [sCpu], ram: [sRam] }}
+					<aside class="flex flex-col overflow-hidden rounded-[4px] border border-[#2c394d] bg-[#141923]">
+						<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2.5">
+							<div class="flex min-w-0 items-center gap-2">
+								<span
+									class="h-2 w-2 shrink-0 rounded-full {sSwitching
+										? 'bg-[#d99b38]'
+										: selectedNode.status === 'online'
+											? 'bg-[#38b27a]'
+											: 'bg-[#4c5b6e]'}"
+								></span>
+								<span class="truncate font-mono text-xs font-semibold text-[#eaf0f6]">
+									{selectedNode.hostname}
+								</span>
+							</div>
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								onclick={() => (selectedNodeId = null)}
+								aria-label="Close inspector"
+							>
+								<XIcon size={13} />
+							</Button>
+						</div>
+
+						{#if inspectorNotice}
+							<div class="border-b border-[#1f4b37] bg-[#0c1f17] px-4 py-2 text-[11px] text-[#38b27a]">
+								{inspectorNotice}
+							</div>
+						{/if}
+
+						<div class="space-y-4 p-4">
+							<div class="grid grid-cols-2 gap-3">
+								<div class="space-y-1.5 rounded-[3px] border border-[#202938] bg-[#080a0e] p-2.5">
+									<div class="flex items-center justify-between text-[10px]">
+										<span class="text-[#8392a5]">CPU</span>
+										<span class="font-mono {sCpu >= 95 ? 'text-[#df5a5a]' : sCpu >= 85 ? 'text-[#d99b38]' : 'text-[#eaf0f6]'}">
+											{selectedNode.telemetry.cpu_percent.toFixed(1)}%
+										</span>
 									</div>
-								</Table.Cell>
-							</Table.Row>
-						{/each}
-					</Table.Body>
-				</Table.Root>
-			{/if}
-		</Card.Content>
-	</Card.Root>
+									<Sparkline values={sHist.cpu} width={132} height={28} label="CPU" />
+								</div>
+
+								<div class="space-y-1.5 rounded-[3px] border border-[#202938] bg-[#080a0e] p-2.5">
+									<div class="flex items-center justify-between text-[10px]">
+										<span class="text-[#8392a5]">RAM</span>
+										<span class="font-mono {sRam >= 95 ? 'text-[#df5a5a]' : sRam >= 85 ? 'text-[#d99b38]' : 'text-[#eaf0f6]'}">
+											{sRam}%
+										</span>
+									</div>
+									<Sparkline values={sHist.ram} width={132} height={28} label="RAM" />
+								</div>
+							</div>
+
+							<div class="space-y-1.5">
+								<div class="flex items-center justify-between text-[11px]">
+									<span class="text-[#8392a5]">Disk</span>
+									<span class="font-mono text-[#c2cedb]">
+										{selectedNode.telemetry.disk_used_gb.toFixed(1)}/{selectedNode.telemetry.disk_total_gb.toFixed(1)} GB ({sDisk}%)
+									</span>
+								</div>
+								<MeterBar percent={sDisk} warnAt={75} dangerAt={85} widthClass="w-full" />
+							</div>
+
+							<dl class="divide-y divide-[#202938] rounded-[3px] border border-[#202938] bg-[#0f131a] text-[11px]">
+								<div class="flex items-center justify-between gap-2 px-3 py-2">
+									<dt class="text-[#8392a5]">Group</dt>
+									<dd>
+										<a href="/groups/{selectedNode.group_id}" class="font-mono text-[#7ebae4] hover:underline">
+											{selectedNode.group_id}
+										</a>
+									</dd>
+								</div>
+								<div class="flex items-center justify-between gap-2 px-3 py-2">
+									<dt class="text-[#8392a5]">Running</dt>
+									<dd class="truncate font-mono text-[#eaf0f6]" title={sActive}>
+										{shortGen(sActive)}
+									</dd>
+								</div>
+								{#if sSwitching}
+									<div class="flex items-center justify-between gap-2 px-3 py-2">
+										<dt class="text-[#d99b38]">Desired</dt>
+										<dd class="truncate font-mono text-[#d99b38]" title={selectedNode.desired_store_path}>
+											{shortGen(selectedNode.desired_store_path)}
+										</dd>
+									</div>
+								{/if}
+								<div class="flex items-center justify-between gap-2 px-3 py-2">
+									<dt class="text-[#8392a5]">Hardware</dt>
+									<dd class="truncate font-mono text-[#c2cedb]">
+										{selectedNode.hardware.arch} / {selectedNode.hardware.cpu_cores}c / {selectedNode.hardware.total_ram_mb} MB
+									</dd>
+								</div>
+								<div class="flex items-center justify-between gap-2 px-3 py-2">
+									<dt class="text-[#8392a5]">OS / uptime</dt>
+									<dd class="truncate font-mono text-[#c2cedb]">
+										{selectedNode.hardware.os_version} / {formatUptime(selectedNode.telemetry.uptime_secs)}
+									</dd>
+								</div>
+							</dl>
+						</div>
+
+						<div class="flex flex-wrap items-center gap-2 border-t border-[#202938] bg-[#0f131a] px-4 py-3">
+							<Button href="/nodes/{selectedNode.id}" size="sm" class="flex-1">
+								<ArrowSquareOutIcon size={13} />
+								<span>Open full config</span>
+							</Button>
+							<Button
+								variant="outline"
+								size="sm"
+								disabled={inspectorBusy}
+								onclick={() => void handleInspectorRollback(selectedNode)}
+							>
+								<ArrowCounterClockwiseIcon size={13} />
+								<span>Rollback</span>
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								class="hover:text-[#df5a5a]"
+								disabled={busyIds[selectedNode.id]}
+								onclick={() => void handleUnbind(selectedNode)}
+							>
+								Unbind
+							</Button>
+						</div>
+					</aside>
+				{/if}
+			</div>
+		{/if}
+	</div>
 </div>

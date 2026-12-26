@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { changePassword, logoutAll } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import UserIcon from 'phosphor-svelte/lib/UserIcon';
+	import XIcon from 'phosphor-svelte/lib/XIcon';
 
 	interface Props {
 		open: boolean;
@@ -75,95 +77,97 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 px-4"
+		class="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/80 px-4"
 		onclick={(e) => {
 			if (e.target === e.currentTarget) onClose();
 		}}
 	>
 		<div
-			class="w-full max-w-md border bg-[#050505]"
+			class="w-full max-w-md overflow-hidden rounded-[4px] border border-[#2c394d] bg-[#141923]"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Account"
 			tabindex="-1"
 		>
-			<div class="flex items-center justify-between border-b bg-black px-4 py-3">
+			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-5 py-3">
 				<div>
-					<h2 class="text-sm font-semibold">Account</h2>
-					<div class="font-mono text-[11px] text-muted-foreground">{username}</div>
+					<div class="flex items-center gap-2">
+						<UserIcon size={15} class="text-[#7ebae4]" />
+						<h2 class="font-sans text-sm font-semibold text-[#eaf0f6]">Account</h2>
+					</div>
+					<div class="mt-0.5 font-mono text-[11px] text-[#8392a5]">{username}</div>
 				</div>
-				<Button variant="ghost" size="xs" onclick={onClose}>Close</Button>
+				<Button variant="ghost" size="icon-xs" onclick={onClose} aria-label="Close">
+					<XIcon size={14} />
+				</Button>
 			</div>
 
-			<div class="space-y-4 p-4">
+			<div class="space-y-4 p-5">
 				{#if errorMsg}
-					<div class="border border-destructive/40 px-3 py-2 text-xs text-destructive">
+					<div class="rounded-[3px] border border-[#59262c] bg-[#221114] px-3 py-2 text-xs text-[#df5a5a]">
 						{errorMsg}
 					</div>
 				{/if}
 				{#if noticeMsg}
-					<div class="border border-emerald-500/40 px-3 py-2 text-xs text-emerald-500">
+					<div class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-3 py-2 text-xs text-[#38b27a]">
 						{noticeMsg}
 					</div>
 				{/if}
 
 				<form class="space-y-3" onsubmit={handlePasswordSubmit}>
-					<div class="text-[11px] uppercase tracking-wider text-muted-foreground">
-						Change Password
-					</div>
+					<div class="text-xs font-medium text-[#eaf0f6]">Change password</div>
 
 					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">Current Password</span>
+						<span class="block text-[11px] text-[#8392a5]">Current password</span>
 						<input
 							type="password"
 							bind:value={currentPassword}
 							autocomplete="current-password"
 							required
-							class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring"
+							class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
 						/>
 					</label>
 
 					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">New Password</span>
+						<span class="block text-[11px] text-[#8392a5]">New password</span>
 						<input
 							type="password"
 							bind:value={newPassword}
 							autocomplete="new-password"
 							required
 							minlength="8"
-							class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring"
+							class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
 						/>
 					</label>
 
 					<label class="block space-y-1">
-						<span class="text-[11px] text-muted-foreground">Confirm Password</span>
+						<span class="block text-[11px] text-[#8392a5]">Confirm password</span>
 						<input
 							type="password"
 							bind:value={confirmPassword}
 							autocomplete="new-password"
 							required
 							minlength="8"
-							class="h-8 w-full border bg-black px-2.5 text-xs outline-none focus:border-ring"
+							class="h-8 w-full rounded-[3px] border border-[#2c394d] bg-[#080a0e] px-2.5 font-mono text-xs text-[#eaf0f6] outline-none focus:border-[#7ebae4]"
 						/>
 					</label>
 
 					<div class="flex justify-end">
 						<Button type="submit" size="sm" disabled={saving}>
-							{saving ? 'Saving...' : 'Update Password'}
+							{saving ? 'Saving...' : 'Update password'}
 						</Button>
 					</div>
 				</form>
 
-				<div class="flex items-center justify-between border-t pt-4">
-					<span class="text-xs text-muted-foreground">Sessions</span>
+				<div class="flex items-center justify-between border-t border-[#202938] pt-4">
+					<span class="text-xs text-[#8392a5]">Sessions</span>
 					<Button
-						variant="outline"
+						variant="destructive"
 						size="xs"
-						class="text-muted-foreground hover:text-destructive"
 						disabled={revoking}
 						onclick={handleRevokeAll}
 					>
-						{revoking ? 'Revoking...' : 'Revoke All Sessions'}
+						{revoking ? 'Revoking...' : 'Revoke all sessions'}
 					</Button>
 				</div>
 			</div>

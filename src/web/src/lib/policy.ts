@@ -386,18 +386,18 @@ export function statusColorClass(status: string): string {
 	switch (status) {
 		case 'online':
 		case 'deployed':
-			return 'border-emerald-500/40 text-emerald-500';
+			return 'border-[#1f4b37] bg-[#0c1f17] text-[#38b27a]';
 		case 'building':
 		case 'pending':
 		case 'rolled_back':
-			return 'border-amber-500/40 text-amber-400';
+			return 'border-[#543f1c] bg-[#1e170b] text-[#d99b38]';
 		case 'failed':
 		case 'error':
-			return 'border-red-500/40 text-red-500';
+			return 'border-[#59262c] bg-[#221114] text-[#df5a5a]';
 		case 'ready':
-			return 'border-neutral-600 text-neutral-200';
+			return 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]';
 		default:
-			return 'border-border text-muted-foreground';
+			return 'border-[#202938] bg-[#141923] text-[#8392a5]';
 	}
 }
 

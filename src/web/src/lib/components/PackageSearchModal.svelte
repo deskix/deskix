@@ -2,6 +2,7 @@
 	import { tick } from 'svelte';
 	import { searchPackages } from '#lib/api.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import MagnifyingGlassIcon from 'phosphor-svelte/lib/MagnifyingGlassIcon';
 	import type { PackageSearchItem } from '#lib/types.js';
 
 	interface Props {
@@ -178,59 +179,64 @@
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-black/80 px-4 pt-20"
+		class="fixed inset-0 z-50 flex items-start justify-center bg-[#04060a]/80 px-4 pt-20"
 		onclick={(e) => {
 			if (e.target === e.currentTarget) onClose();
 		}}
 	>
 		<div
-			class="flex max-h-[75vh] w-full max-w-xl flex-col border bg-[#050505]"
+			class="flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-[4px] border border-[#2c394d] bg-[#141923]"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Add package"
 			tabindex="-1"
 			onkeydown={handleKeydown}
 		>
-			<div class="flex items-center gap-2 border-b bg-black px-3 py-2.5">
+			<div class="flex items-center gap-2.5 border-b border-[#202938] bg-[#080a0e] px-4 py-2.5">
+				<MagnifyingGlassIcon size={15} class="shrink-0 text-[#7ebae4]" />
 				<input
 					bind:this={inputEl}
 					type="text"
 					value={query}
 					oninput={handleInput}
 					placeholder="Search nixpkgs or flatpak..."
-					class="w-full bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
+					class="w-full bg-transparent font-mono text-xs text-[#eaf0f6] outline-none placeholder:font-sans placeholder:text-[#556477]"
 				/>
 				<Button variant="ghost" size="xs" onclick={onClose}>Esc</Button>
 			</div>
 
-			<div class="flex items-center justify-between border-b px-3 py-2">
+			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
 				<div class="flex items-center gap-1">
-					{#each ['all', 'nixpkgs', 'flatpak'] as tab (tab)}
+					{#each [
+						{ id: 'all', label: 'All' },
+						{ id: 'nixpkgs', label: 'nixpkgs' },
+						{ id: 'flatpak', label: 'flatpak' }
+					] as tab (tab.id)}
 						<button
 							type="button"
-							class="border px-2 py-0.5 text-[11px] {kind === tab
-								? 'border-foreground bg-secondary text-foreground'
-								: 'border-transparent text-muted-foreground hover:text-foreground'}"
-							onclick={() => setKind(tab as 'all' | 'nixpkgs' | 'flatpak')}
+							class="cursor-pointer rounded-[3px] border px-2 py-0.5 text-[11px] font-medium {kind === tab.id
+								? 'border-[#2a4a73] bg-[#132338] text-[#7ebae4]'
+								: 'border-transparent text-[#8392a5] hover:bg-[#1a212e] hover:text-[#eaf0f6]'}"
+							onclick={() => setKind(tab.id as 'all' | 'nixpkgs' | 'flatpak')}
 						>
-							{tab}
+							{tab.label}
 						</button>
 					{/each}
 				</div>
-				<span class="text-[11px] text-muted-foreground">
-					{#if loading}searching…{:else}{allRows.length} items{/if}
+				<span class="font-mono text-[11px] text-[#8392a5]">
+					{#if loading}searching...{:else}{allRows.length} items{/if}
 				</span>
 			</div>
 
 			{#if errorMsg}
-				<div class="border-b border-destructive/40 px-3 py-2 text-xs text-destructive">
+				<div class="border-b border-[#59262c] bg-[#221114] px-4 py-2 text-xs text-[#df5a5a]">
 					{errorMsg}
 				</div>
 			{/if}
 
 			<div class="min-h-0 flex-1 overflow-y-auto">
 				{#if allRows.length === 0 && !loading}
-					<div class="py-10 text-center text-xs text-muted-foreground">
+					<div class="py-10 text-center text-xs text-[#8392a5]">
 						{trimmedQuery === '' && kind === 'nixpkgs' ? 'Type to search nixpkgs.' : 'No matches.'}
 					</div>
 				{:else}
@@ -240,45 +246,45 @@
 						{@const isCustom = i < customRows.length}
 						<button
 							type="button"
-							class="flex w-full items-center justify-between gap-3 border-b px-3 py-2 text-left transition-colors {i ===
+							class="flex w-full cursor-pointer items-center justify-between gap-3 border-b border-[#202938] px-4 py-2 text-left {i ===
 							activeIndex
-								? 'bg-accent'
-								: 'hover:bg-accent/60'}"
+								? 'bg-[#132338]'
+								: 'hover:bg-[#1a212e]'}"
 							onmouseenter={() => (activeIndex = i)}
 							onclick={() => toggleItem(item)}
 						>
 							<div class="min-w-0 flex-1">
 								<div class="flex items-center gap-2">
-									<span class="truncate font-mono text-xs text-foreground">
+									<span class="truncate font-mono text-xs text-[#eaf0f6]">
 										{isCustom ? `+ ${item.name}` : item.name}
 									</span>
-									<span class="border px-1.5 py-0 text-[10px] text-muted-foreground">
+									<span class="rounded-[3px] border border-[#202938] bg-[#080a0e] px-1.5 py-0 font-mono text-[10px] text-[#8392a5]">
 										{item.source}
 									</span>
 									{#if item.version}
-										<span class="font-mono text-[10px] text-muted-foreground">
+										<span class="font-mono text-[10px] text-[#556477]">
 											{item.version}
 										</span>
 									{/if}
 								</div>
 								{#if item.description}
-									<div class="truncate text-[11px] text-muted-foreground">
+									<div class="truncate text-[11px] text-[#8392a5]">
 										{item.description}
 									</div>
 								{/if}
 							</div>
 
-							<div class="shrink-0 text-[11px]">
+							<div class="shrink-0 text-[11px] font-medium">
 								{#if added}
-									<span class="border border-emerald-500/40 px-1.5 py-0.5 text-emerald-500">
+									<span class="rounded-[3px] border border-[#1f4b37] bg-[#0c1f17] px-1.5 py-0.5 text-[10px] text-[#38b27a]">
 										Added
 									</span>
 								{:else if inherited}
-									<span class="border px-1.5 py-0.5 text-muted-foreground">
-										Group
+									<span class="rounded-[3px] border border-dashed border-[#2c394d] bg-[#080a0e] px-1.5 py-0.5 text-[10px] text-[#8392a5]">
+										Inherited
 									</span>
 								{:else}
-									<span class="text-muted-foreground">Add</span>
+									<span class="text-[#7ebae4]">Add</span>
 								{/if}
 							</div>
 						</button>
@@ -286,9 +292,9 @@
 				{/if}
 			</div>
 
-			<div class="flex items-center justify-between border-t bg-black px-3 py-1.5 text-[10px] text-muted-foreground">
-				<span>up/down navigate, enter toggle</span>
-				<span>esc close</span>
+			<div class="flex items-center justify-between border-t border-[#202938] bg-[#0f131a] px-4 py-2 text-[11px] text-[#556477]">
+				<span>Use arrow keys to navigate, Enter to toggle</span>
+				<span>Esc to close</span>
 			</div>
 		</div>
 	</div>

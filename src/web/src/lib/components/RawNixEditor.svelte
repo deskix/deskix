@@ -1,7 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
 
 	interface Props {
 		customNix?: string;
@@ -43,85 +42,71 @@
 	}
 </script>
 
-<div class="space-y-4">
+<div class="space-y-4 p-5">
 	{#if inheritedOrgCustomNix && inheritedOrgCustomNix.trim().length > 0}
-		<Card.Root class="shadow-none">
-			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
-				<Card.Title class="font-mono text-xs text-muted-foreground">
-					org-custom.nix
-				</Card.Title>
-				<span class="border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-					read-only
+		<section class="overflow-hidden rounded-[4px] border border-[#2c4673] bg-[#141923]">
+			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
+				<span class="font-mono text-xs font-medium text-[#9eb5d9]">org-custom.nix</span>
+				<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2c4673] bg-[#0e192b] px-2 py-0.5 text-[10px] text-[#9eb5d9]">
+					<span class="h-1.5 w-1.5 rounded-full bg-[#5277c3]"></span>
+					Org read-only
 				</span>
-			</Card.Header>
-			<Card.Content class="p-0">
-				<pre class="max-h-48 overflow-auto bg-black p-3 font-mono text-xs text-muted-foreground">{inheritedOrgCustomNix}</pre>
-			</Card.Content>
-		</Card.Root>
+			</div>
+			<pre class="max-h-52 overflow-auto bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#8392a5]">{inheritedOrgCustomNix}</pre>
+		</section>
 	{/if}
 
 	{#if inheritedCustomNix && inheritedCustomNix.trim().length > 0}
-		<Card.Root class="shadow-none">
-			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
-				<Card.Title class="font-mono text-xs text-muted-foreground">
-					group-custom.nix
-				</Card.Title>
-				<span class="border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-					read-only
+		<section class="overflow-hidden rounded-[4px] border border-[#2a4a73] bg-[#141923]">
+			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
+				<span class="font-mono text-xs font-medium text-[#8fc4e8]">group-custom.nix</span>
+				<span class="inline-flex items-center gap-1.5 rounded-[3px] border border-[#2a4a73] bg-[#0f1f33] px-2 py-0.5 text-[10px] text-[#8fc4e8]">
+					<span class="h-1.5 w-1.5 rounded-full bg-[#7ebae4]"></span>
+					Group read-only
 				</span>
-			</Card.Header>
-			<Card.Content class="p-0">
-				<pre class="max-h-48 overflow-auto bg-black p-3 font-mono text-xs text-muted-foreground">{inheritedCustomNix}</pre>
-			</Card.Content>
-		</Card.Root>
+			</div>
+			<pre class="max-h-52 overflow-auto bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#8392a5]">{inheritedCustomNix}</pre>
+		</section>
 	{/if}
 
 	{#if onCustomNixChange !== undefined && customNix !== undefined}
-		<Card.Root class="shadow-none">
-			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
-				<Card.Title class="font-mono text-sm">{customTitle}</Card.Title>
-				<span class="text-[11px] text-muted-foreground">{customLines} lines</span>
-			</Card.Header>
-			<Card.Content class="p-0">
-				<textarea
-					value={customNix}
-					oninput={(e) => onCustomNixChange((e.currentTarget as HTMLTextAreaElement).value)}
-					onkeydown={(e) => handleTab(e, onCustomNixChange)}
-					spellcheck="false"
-					rows="16"
-					placeholder={PLACEHOLDER_CUSTOM}
-					class="w-full resize-y bg-black p-3 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground outline-none"
-				></textarea>
-			</Card.Content>
-		</Card.Root>
+		<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
+			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
+				<span class="font-mono text-xs font-medium text-[#eaf0f6]">{customTitle}</span>
+				<span class="font-mono text-[11px] text-[#8392a5]">{customLines} lines</span>
+			</div>
+			<textarea
+				value={customNix}
+				oninput={(e) => onCustomNixChange((e.currentTarget as HTMLTextAreaElement).value)}
+				onkeydown={(e) => handleTab(e, onCustomNixChange)}
+				spellcheck="false"
+				rows="16"
+				placeholder={PLACEHOLDER_CUSTOM}
+				class="block w-full resize-y bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:ring-1 focus:ring-inset focus:ring-[#7ebae4]/40"
+			></textarea>
+		</section>
 	{/if}
 
 	{#if onHardwareNixChange !== undefined && hardwareNix !== undefined}
-		<Card.Root class="shadow-none">
-			<Card.Header class="flex flex-row items-center justify-between border-b pb-3">
-				<div class="flex items-center gap-3">
-					<Card.Title class="font-mono text-sm">hardware.nix</Card.Title>
-					<span class="text-[11px] text-muted-foreground">{hwLines} lines</span>
+		<section class="overflow-hidden rounded-[4px] border border-[#202938] bg-[#141923]">
+			<div class="flex items-center justify-between border-b border-[#202938] bg-[#0f131a] px-4 py-2">
+				<div class="flex items-baseline gap-2.5">
+					<span class="font-mono text-xs font-medium text-[#eaf0f6]">hardware.nix</span>
+					<span class="font-mono text-[11px] text-[#8392a5]">{hwLines} lines</span>
 				</div>
-				<Button
-					variant="ghost"
-					size="xs"
-					onclick={() => onHardwareNixChange('')}
-				>
+				<Button variant="ghost" size="xs" onclick={() => onHardwareNixChange('')}>
 					Clear
 				</Button>
-			</Card.Header>
-			<Card.Content class="p-0">
-				<textarea
-					value={hardwareNix}
-					oninput={(e) => onHardwareNixChange((e.currentTarget as HTMLTextAreaElement).value)}
-					onkeydown={(e) => handleTab(e, onHardwareNixChange)}
-					spellcheck="false"
-					rows="10"
-					placeholder={PLACEHOLDER_HARDWARE}
-					class="w-full resize-y bg-black p-3 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted-foreground outline-none"
-				></textarea>
-			</Card.Content>
-		</Card.Root>
+			</div>
+			<textarea
+				value={hardwareNix}
+				oninput={(e) => onHardwareNixChange((e.currentTarget as HTMLTextAreaElement).value)}
+				onkeydown={(e) => handleTab(e, onHardwareNixChange)}
+				spellcheck="false"
+				rows="12"
+				placeholder={PLACEHOLDER_HARDWARE}
+				class="block w-full resize-y bg-[#080a0e] p-4 font-mono text-xs leading-relaxed text-[#eaf0f6] outline-none placeholder:text-[#556477] focus:ring-1 focus:ring-inset focus:ring-[#7ebae4]/40"
+			></textarea>
+		</section>
 	{/if}
 </div>
