@@ -7,7 +7,6 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { headerState } from '#lib/header.svelte.js';
 	import CaretLeftIcon from 'phosphor-svelte/lib/CaretLeftIcon';
-	import CaretRightIcon from 'phosphor-svelte/lib/CaretRightIcon';
 	import CubeIcon from 'phosphor-svelte/lib/CubeIcon';
 	import GraphIcon from 'phosphor-svelte/lib/GraphIcon';
 	import PulseIcon from 'phosphor-svelte/lib/PulseIcon';
@@ -235,7 +234,7 @@
 
 			<div class="relative z-10 mt-auto pt-12 lg:pt-0">
 				<div class="flex items-center gap-2.5">
-					<DeskixMark size={18} class="text-[#7ebae4]" />
+					<DeskixMark size={22} />
 					<span class="font-sans text-xl leading-none font-semibold tracking-tight text-[#edf1f5]">
 						Deskix
 					</span>
@@ -373,7 +372,7 @@
 			<div class="flex h-[44px] shrink-0 items-center border-b border-[#22262d] {railCollapsed ? 'justify-center px-2' : 'justify-between px-3.5'}">
 				{#if !railCollapsed}
 					<a href="/" class="flex min-w-0 items-center gap-2 font-sans text-[14px] font-semibold tracking-tight text-[#edf1f5]">
-						<DeskixMark size={16} class="text-[#7ebae4]" />
+						<DeskixMark size={18} />
 						<span class="truncate">Deskix</span>
 					</a>
 				{/if}
@@ -385,7 +384,7 @@
 					aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
 				>
 					{#if railCollapsed}
-						<CaretRightIcon size={13} />
+						<DeskixMark size={18} />
 					{:else}
 						<CaretLeftIcon size={13} />
 					{/if}
@@ -537,7 +536,7 @@
 			<header class="sticky top-0 z-30 flex h-[44px] shrink-0 items-center justify-between gap-3 border-b border-[#22262d] bg-[#101215] px-5">
 				<div class="flex min-w-0 items-center gap-3">
 					<a href="/" class="flex shrink-0 items-center gap-1.5 font-sans text-[14px] font-semibold tracking-tight text-[#edf1f5] md:hidden">
-						<DeskixMark size={15} class="text-[#7ebae4]" />
+						<DeskixMark size={17} />
 						<span>Deskix</span>
 					</a>
 
