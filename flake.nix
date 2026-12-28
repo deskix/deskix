@@ -139,7 +139,14 @@
       apps.${system} = {
         default = {
           type = "app";
-          program = "${deskix}/bin/deskix";
+          program = toString (
+            pkgs.writeShellScript "deskix-app" ''
+              if [ -z "''${DESKIX_REPO_DIR:-}" ] && [ ! -f "$PWD/src/nix/module.nix" ]; then
+                export DESKIX_REPO_DIR="${self}"
+              fi
+              exec ${deskix}/bin/deskix "$@"
+            ''
+          );
         };
 
         nixvm = {
@@ -173,7 +180,7 @@
               mkdir -p "$SANDBOX_DIR/data"
 
               REPO_DIR="${self}"
-              if [ -f "$PWD/flake.nix" ]; then
+              if [ -f "$PWD/flake.nix" ] && [ -f "$PWD/src/nix/module.nix" ]; then
                 REPO_DIR="$PWD"
               fi
 

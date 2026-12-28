@@ -102,6 +102,15 @@ pub fn verify_closure_signature(
         .map_err(|e| format!("closure signature verification failed: {e}"))
 }
 
+pub fn resolve_cache_url(requested: &str, server_url: &str) -> String {
+    let trimmed = requested.trim();
+    if !trimmed.is_empty() {
+        trimmed.trim_end_matches('/').to_string()
+    } else {
+        format!("{}/cache", server_url.trim_end_matches('/'))
+    }
+}
+
 pub fn extract_host(url: &str) -> Result<String, String> {
     let rest = url
         .split_once("://")
@@ -461,9 +470,10 @@ async fn execute_deploy_with_ops<O: SystemOps>(
 
     // 3. Pull closure from authenticated binary cache if not already registered locally.
     if !ops.is_path_registered(&req.store_path).await {
+        let effective_cache_url = resolve_cache_url(&req.cache_url, &cfg.server_url);
         ops.pull_closure(
             &req.store_path,
-            &req.cache_url,
+            &effective_cache_url,
             &cfg.cache_pub,
             &cfg.cache_token,
             data_dir,
@@ -929,6 +939,22 @@ mod tests {
         assert!(verify_closure_signature(&kp.public_key, OLD_PATH, &sig).is_err());
         assert!(verify_closure_signature("", NEW_PATH, &sig).is_err());
         assert!(verify_closure_signature(&kp.public_key, NEW_PATH, "").is_err());
+    }
+
+    #[test]
+    fn resolves_cache_url_from_server_url_when_empty() {
+        assert_eq!(
+            resolve_cache_url("", "http://192.168.1.10:8080"),
+            "http://192.168.1.10:8080/cache"
+        );
+        assert_eq!(
+            resolve_cache_url("   ", "https://deskix.internal:8080///"),
+            "https://deskix.internal:8080/cache"
+        );
+        assert_eq!(
+            resolve_cache_url("https://cache.example.com/nix/", "https://deskix.internal:8080"),
+            "https://cache.example.com/nix"
+        );
     }
 
     #[test]

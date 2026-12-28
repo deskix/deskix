@@ -1,4 +1,4 @@
-use crate::builder::is_placeholder_or_empty_hardware;
+use crate::builder::{configured_cache_url, is_placeholder_or_empty_hardware};
 use crate::state::{AppState, unix_now};
 use axum::{
     extract::{
@@ -190,8 +190,7 @@ pub async fn push_desired_generation_if_needed(state: &AppState, node_id: &str) 
 
     let generation_id: String = gen_row.get("id");
     let signature: String = gen_row.get("closure_signature");
-    let cache_url = std::env::var("DESKIX_CACHE_URL")
-        .unwrap_or_else(|_| "http://10.0.2.2:8080/cache".to_string());
+    let cache_url = configured_cache_url();
 
     let tx = {
         let live = state.live_nodes.read().await;

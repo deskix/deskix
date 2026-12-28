@@ -174,8 +174,8 @@ Environment variables for `deskix serve`:
 | `DESKIX_LISTEN` | `0.0.0.0:8080` | Bind address and port |
 | `DESKIX_DB` | `deskix.db` | SQLite database path |
 | `DESKIX_DATA_DIR` | `deskix-data` | Signing, cache, and secret encryption keys |
-| `DESKIX_REPO_DIR` | `.` | Repo directory used for NixOS evaluations |
-| `DESKIX_CACHE_URL` | `http://10.0.2.2:8080/cache` | Binary cache URL advertised to nodes |
+| `DESKIX_REPO_DIR` | auto | Repo directory used for NixOS evaluations (flake source in `nix run` / NixOS module, `.` from source) |
+| `DESKIX_CACHE_URL` | auto | Override binary cache URL advertised to nodes (defaults to `<server-url>/cache`) |
 | `DESKIX_CACHE_KEY_NAME` | `deskix-1` | Nix cache signing key name |
 | `DESKIX_CACHE_TOKEN` | none | Optional admin token for `/cache/*` |
 | `DESKIX_SECRETS_KEY` | generated | Optional 64-char hex key (32 bytes) overriding `secrets.key` |

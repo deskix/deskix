@@ -836,6 +836,13 @@ async fn run_build_job(
     Ok(())
 }
 
+pub(crate) fn configured_cache_url() -> String {
+    std::env::var("DESKIX_CACHE_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
 pub async fn dispatch_deploy(
     state: &AppState,
     generation_id: &str,
@@ -845,8 +852,7 @@ pub async fn dispatch_deploy(
     signature: &str,
     only_node_ids: Option<&[String]>,
 ) -> usize {
-    let cache_url = std::env::var("DESKIX_CACHE_URL")
-        .unwrap_or_else(|_| "http://10.0.2.2:8080/cache".to_string());
+    let cache_url = configured_cache_url();
 
     let node_ids: Vec<String> = match target_type {
         "node" => {
