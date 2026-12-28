@@ -6,6 +6,8 @@ Total control over Linux laptops, desktops, and VMs from one web interface.
 
 Current version: `v0.3.0` (early release, under active development).
 
+https://github.com/user-attachments/assets/0aad00f3-4ee2-443f-b0a2-969112700fa5
+
 ## Try it out
 
 Requires Nix with flakes enabled.
