@@ -314,7 +314,7 @@
 		</section>
 	</div>
 {:else}
-	<div class="flex min-h-screen w-full bg-[#090a0c] text-[#edf1f5]">
+	<div class="relative isolate flex min-h-screen w-full bg-[#090a0c] text-[#edf1f5]">
 		<aside
 			class="sticky top-0 hidden h-screen shrink-0 flex-col border-r border-[#22262d] bg-[#101215] md:flex {railCollapsed
 				? 'w-[56px]'
@@ -596,11 +596,11 @@
 				</div>
 			</header>
 
-			<main class="relative flex min-w-0 flex-1 flex-col bg-[#090a0c]">
-				<div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+			<main class="relative flex min-w-0 flex-1 flex-col">
+				<div class="pointer-events-none absolute inset-0 -z-10 overflow-hidden" aria-hidden="true">
 					<CircuitBg class="opacity-[0.045]" />
 				</div>
-				<div class="relative z-10 flex min-w-0 flex-1 flex-col">
+				<div class="flex min-w-0 flex-1 flex-col">
 					{@render children()}
 				</div>
 			</main>

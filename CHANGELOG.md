@@ -41,6 +41,7 @@ All notable changes to Deskix are documented in this file.
 - Consolidated repository layout under `src/{nix,sys/{lib,node,server},web}` with `dserver` and `dnode` binary names (`038668a`).
 
 ### Fixed
+- Fixed a stacking-context bug in the console layout so Dry Run, Logs, and Package Search drawers render cleanly above the sticky header bar.
 - Defaulted `DESKIX_REPO_DIR` to the flake source in `apps.default` when unset outside a repo clone, so `nix run github:deskix/deskix -- serve` evaluates policies out of the box (and tightened the repo check in `apps.sandbox`).
 - Derived the binary cache URL from `<server-url>/cache` on nodes when `DESKIX_CACHE_URL` is unset, replacing the hardcoded QEMU `10.0.2.2:8080/cache` server default so LAN, VPN, and HTTPS deployments work without extra configuration.
 - Added server-side WebSocket idle liveness timeout (`12s`), `5s` send timeout, and reconnect-safe `WeakSender`/`same_channel` cleanup guard in `ws.rs` so blackholed or dropped nodes flip to `offline` cleanly without clobbering newer reconnected sessions.
