@@ -41,6 +41,7 @@ All notable changes to Deskix are documented in this file.
 - Consolidated repository layout under `src/{nix,sys/{lib,node,server},web}` with `dserver` and `dnode` binary names (`038668a`).
 
 ### Fixed
+- Fixed 60s Dead-Man's-Switch rollback for firewall changes (including `OUTPUT`/custom rules without `extraStopCommands`): added `iptables` (and optional `nftables`) to `deskix-node.service` `PATH`, snapshotted pre-switch `iptables`/`ip6tables`/`nftables` state before `switch-to-configuration test`, explicitly stopped candidate `firewall.service`/`nftables.service` and restored the snapshot before rolling back, added interruptible 10s WebSocket connect/auth timeouts for instant post-rollback reconnect, and persisted rollback summary lines into `generations.build_log`.
 - Fixed a stacking-context bug in the console layout so Dry Run, Logs, and Package Search drawers render cleanly above the sticky header bar.
 - Defaulted `DESKIX_REPO_DIR` to the flake source in `apps.default` when unset outside a repo clone, so `nix run github:deskix/deskix -- serve` evaluates policies out of the box (and tightened the repo check in `apps.sandbox`).
 - Derived the binary cache URL from `<server-url>/cache` on nodes when `DESKIX_CACHE_URL` is unset, replacing the hardcoded QEMU `10.0.2.2:8080/cache` server default so LAN, VPN, and HTTPS deployments work without extra configuration.

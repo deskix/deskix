@@ -17,6 +17,7 @@ use tracing::{error, info, warn};
 
 enum SessionEnd {
     Disconnected,
+    ReconnectNow,
     Revoked(String),
 }
 
@@ -100,6 +101,11 @@ pub async fn run_service(data_dir: &Path) -> Result<(), String> {
                 warn!("WebSocket closed cleanly; reconnecting...");
                 backoff = Duration::from_secs(1);
             }
+            Ok(SessionEnd::ReconnectNow) => {
+                info!("reconnecting immediately after rollback");
+                backoff = Duration::from_secs(1);
+                continue;
+            }
             Ok(SessionEnd::Revoked(reason)) => {
                 warn!(%reason, "exiting dnode service after revocation");
                 return Ok(());
@@ -132,16 +138,25 @@ async fn connect_and_serve(
     reconnect_notify: &Arc<Notify>,
     pending_health_ack: &mut Option<(String, String)>,
 ) -> Result<SessionEnd, String> {
-    let (ws_stream, _) = connect_async(ws_url)
-        .await
-        .map_err(|e| format!("ws connect: {e}"))?;
+    let (ws_stream, _) = tokio::select! {
+        res = tokio::time::timeout(Duration::from_secs(10), connect_async(ws_url)) => {
+            match res {
+                Ok(Ok(pair)) => pair,
+                Ok(Err(e)) => return Err(format!("ws connect: {e}")),
+                Err(_) => return Err("ws connect timeout".into()),
+            }
+        }
+        _ = reconnect_notify.notified() => {
+            return Ok(SessionEnd::ReconnectNow);
+        }
+    };
 
     let (mut ws_tx, mut ws_rx) = ws_stream.split();
 
     // 1. Expect AuthChallenge
-    let first = ws_rx
-        .next()
+    let first = tokio::time::timeout(Duration::from_secs(10), ws_rx.next())
         .await
+        .map_err(|_| "timeout waiting for auth challenge")?
         .ok_or("closed before auth challenge")?
         .map_err(|e| format!("ws read: {e}"))?;
 
@@ -160,15 +175,12 @@ async fn connect_and_serve(
     })
     .unwrap();
 
-    ws_tx
-        .send(Message::text(auth_resp))
-        .await
-        .map_err(|e| format!("send auth: {e}"))?;
+    send_ws(&mut ws_tx, auth_resp).await?;
 
     // 3. Confirm AuthOk and enforce TOFU key pinning
-    let ack = ws_rx
-        .next()
+    let ack = tokio::time::timeout(Duration::from_secs(10), ws_rx.next())
         .await
+        .map_err(|_| "timeout waiting for auth ack")?
         .ok_or("closed before auth ack")?
         .map_err(|e| format!("ws read: {e}"))?;
     let ack_txt = ack.to_text().map_err(|e| format!("utf8: {e}"))?;
@@ -355,13 +367,18 @@ async fn connect_and_serve(
                                             reason,
                                         }) => {
                                             rb_ids.lock().await.insert(req.generation_id.clone());
-                                            let _ = tx.send(NodeMessage::RollbackAlert {
-                                                generation_id: req.generation_id,
-                                                failed_store_path,
-                                                reverted_store_path,
-                                                reason,
-                                            }).await;
-                                            notify.notify_one();
+                                            if tx
+                                                .send(NodeMessage::RollbackAlert {
+                                                    generation_id: req.generation_id,
+                                                    failed_store_path,
+                                                    reverted_store_path,
+                                                    reason,
+                                                })
+                                                .await
+                                                .is_err()
+                                            {
+                                                notify.notify_one();
+                                            }
                                         }
                                         Ok(DeployOutcome::Rebooting) => {
                                             info!(generation_id = %req.generation_id, "rebooting into candidate generation");

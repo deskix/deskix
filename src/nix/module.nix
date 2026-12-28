@@ -103,11 +103,14 @@ in
       wantedBy = [ "multi-user.target" ];
       after = [ "network-online.target" ];
       wants = [ "network-online.target" ];
-      path = [
-        config.nix.package
-        pkgs.systemd
-        pkgs.coreutils
-      ];
+      path =
+        [
+          config.nix.package
+          pkgs.systemd
+          pkgs.coreutils
+          pkgs.iptables
+        ]
+        ++ lib.optional config.networking.nftables.enable pkgs.nftables;
       unitConfig.ConditionPathExists = "${cfg.dataDir}/node.json";
       serviceConfig = {
         ExecStart = "${cfg.package}/bin/deskix service --data-dir ${cfg.dataDir}";

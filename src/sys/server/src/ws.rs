@@ -487,6 +487,16 @@ async fn handle_node_socket_with_timeout(
                                 .bind(&node_id)
                                 .execute(&state.db)
                                 .await;
+                                let rollback_line = format!(
+                                    "rollback: reverted to {reverted_store_path} ({reason})"
+                                );
+                                append_generation_log(&state.db, &generation_id, &rollback_line)
+                                    .await;
+                                let _ = state.log_tx.send(deskix_lib::LogChunk {
+                                    job_id: generation_id.clone(),
+                                    stream: "stderr".into(),
+                                    line: rollback_line,
+                                });
                                 state
                                     .record_audit(
                                         &node_id,

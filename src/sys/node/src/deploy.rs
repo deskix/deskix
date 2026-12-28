@@ -1,6 +1,8 @@
 use crate::config::{
-    NodeConfig, PendingRollbackAlert, ProbationMode, ProbationState, clear_probation,
-    load_probation, read_boot_id, save_pending_alert, save_probation, unix_now, write_private_file,
+    FirewallSnapshot, NodeConfig, PendingRollbackAlert, ProbationMode, ProbationState,
+    clear_firewall_snapshot, clear_probation, load_firewall_snapshot, load_probation,
+    read_boot_id, save_firewall_snapshot, save_pending_alert, save_probation, unix_now,
+    write_private_file,
 };
 use crate::telemetry::read_active_generation;
 use deskix_lib::{HealthStatus, crypto::verify_hex};
@@ -12,7 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncBufReadExt, BufReader},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
 };
 use tracing::{info, warn};
@@ -170,11 +172,67 @@ pub trait SystemOps: Sync {
     ) -> impl Future<Output = Result<(), String>> + Send;
     fn trigger_reboot(&self) -> impl Future<Output = Result<(), String>> + Send;
     fn probe_server_health(&self, server_url: &str) -> impl Future<Output = bool> + Send;
+    fn snapshot_firewall(&self) -> impl Future<Output = FirewallSnapshot> + Send;
+    fn reset_firewall_for_rollback(
+        &self,
+        snapshot: Option<&FirewallSnapshot>,
+        log_fn: &(dyn Fn(&str, &str) + Send + Sync),
+    ) -> impl Future<Output = ()> + Send;
     fn active_generation(&self) -> String;
     fn acquire_sleep_inhibitor(&self, secs: u64) -> InhibitorGuard;
 }
 
 pub struct RealSystemOps;
+
+async fn capture_cmd_stdout(program: &str, args: &[&str]) -> Option<String> {
+    let fut = Command::new(program)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let out = tokio::time::timeout(Duration::from_secs(10), fut)
+        .await
+        .ok()?
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8(out.stdout).ok()
+}
+
+async fn pipe_stdin_cmd(program: &str, args: &[&str], input: &str) -> bool {
+    let Ok(mut child) = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+    else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        if stdin.write_all(input.as_bytes()).await.is_err() {
+            return false;
+        }
+        drop(stdin);
+    }
+    matches!(
+        tokio::time::timeout(Duration::from_secs(10), child.wait()).await,
+        Ok(Ok(status)) if status.success()
+    )
+}
+
+async fn run_best_effort(program: &str, args: &[&str]) {
+    let fut = Command::new(program)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .status();
+    let _ = tokio::time::timeout(Duration::from_secs(10), fut).await;
+}
 
 async fn run_command_streaming(
     cmd: &mut Command,
@@ -403,6 +461,73 @@ impl SystemOps for RealSystemOps {
             .is_ok_and(|h| h.status == "ok")
     }
 
+    async fn snapshot_firewall(&self) -> FirewallSnapshot {
+        let iptables_v4 = capture_cmd_stdout("iptables-save", &[])
+            .await
+            .filter(|s| !s.trim().is_empty());
+        let iptables_v6 = capture_cmd_stdout("ip6tables-save", &[])
+            .await
+            .filter(|s| !s.trim().is_empty());
+        let nft_active = tokio::time::timeout(
+            Duration::from_secs(5),
+            Command::new("systemctl")
+                .args(["is-active", "--quiet", "nftables.service"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .status(),
+        )
+        .await
+        .is_ok_and(|r| r.is_ok_and(|s| s.success()));
+        let nft_ruleset = if nft_active || (iptables_v4.is_none() && iptables_v6.is_none()) {
+            capture_cmd_stdout("nft", &["list", "ruleset"]).await
+        } else {
+            None
+        };
+        FirewallSnapshot {
+            iptables_v4,
+            iptables_v6,
+            nft_ruleset,
+        }
+    }
+
+    async fn reset_firewall_for_rollback(
+        &self,
+        snapshot: Option<&FirewallSnapshot>,
+        log_fn: &(dyn Fn(&str, &str) + Send + Sync),
+    ) {
+        // Stop candidate firewall units first so ExecStop / extraStopCommands actually execute
+        // (NixOS X-ReloadIfChanged=true otherwise skips candidate firewall-stop on rollback).
+        run_best_effort("systemctl", &["stop", "firewall.service"]).await;
+        run_best_effort("systemctl", &["stop", "nftables.service"]).await;
+
+        if let Some(snap) = snapshot {
+            if let Some(ref rules) = snap.nft_ruleset {
+                run_best_effort("nft", &["flush", "ruleset"]).await;
+                if !rules.trim().is_empty() {
+                    let _ = pipe_stdin_cmd("nft", &["-f", "-"], rules).await;
+                }
+                log_fn("stdout", "restored pre-switch nftables snapshot");
+                return;
+            }
+            if snap.iptables_v4.is_some() || snap.iptables_v6.is_some() {
+                if let Some(ref v4) = snap.iptables_v4 {
+                    let _ = pipe_stdin_cmd("iptables-restore", &[], v4).await;
+                }
+                if let Some(ref v6) = snap.iptables_v6 {
+                    let _ = pipe_stdin_cmd("ip6tables-restore", &[], v6).await;
+                }
+                log_fn("stdout", "restored pre-switch iptables snapshot");
+                return;
+            }
+        }
+
+        run_best_effort("iptables", &["-P", "OUTPUT", "ACCEPT"]).await;
+        run_best_effort("iptables", &["-F", "OUTPUT"]).await;
+        run_best_effort("ip6tables", &["-P", "OUTPUT", "ACCEPT"]).await;
+        run_best_effort("ip6tables", &["-F", "OUTPUT"]).await;
+    }
+
     fn active_generation(&self) -> String {
         read_active_generation()
     }
@@ -514,8 +639,15 @@ async fn execute_deploy_with_ops<O: SystemOps>(
         return Ok(DeployOutcome::Rebooting);
     }
 
-    // 4. LiveTest with sleep inhibitor, persisted probation.json, and Dead-Man's-Switch.
+    // 4. LiveTest with sleep inhibitor, firewall snapshot, persisted probation.json, and Dead-Man's-Switch.
     let _inhibitor = ops.acquire_sleep_inhibitor((live_probation_secs.max(1) + 30) as u64);
+    let fw_snap = ops.snapshot_firewall().await;
+    if fw_snap.iptables_v4.is_some()
+        || fw_snap.iptables_v6.is_some()
+        || fw_snap.nft_ruleset.is_some()
+    {
+        let _ = save_firewall_snapshot(data_dir, &fw_snap);
+    }
     let now = unix_now();
     let prob = ProbationState {
         generation_id: req.generation_id.clone(),
@@ -568,6 +700,7 @@ async fn await_probation_or_rollback<O: SystemOps>(
                 let reason = format!("boot promotion failed: {e}");
                 return rollback_and_record(ops, data_dir, prob, &reason, log_fn).await;
             }
+            clear_firewall_snapshot(data_dir);
             clear_probation(data_dir);
             return Ok(DeployOutcome::Promoted);
         }
@@ -603,6 +736,11 @@ async fn rollback_and_record<O: SystemOps>(
         "stderr",
         &format!("rolling back to {}: {reason}", prob.previous_store_path),
     );
+
+    let fw_snap = load_firewall_snapshot(data_dir);
+    ops.reset_firewall_for_rollback(fw_snap.as_ref(), log_fn)
+        .await;
+    clear_firewall_snapshot(data_dir);
 
     if let Err(e) = ops.switch_test(&prob.previous_store_path, log_fn).await {
         log_fn("stderr", &format!("rollback switch error: {e}"));
@@ -721,6 +859,7 @@ async fn recover_probation_on_startup_with_ops<O: SystemOps>(
                     reason: "reboot did not occur".into(),
                 };
                 let _ = save_pending_alert(data_dir, &alert);
+                clear_firewall_snapshot(data_dir);
                 clear_probation(data_dir);
                 return StartupRecovery::RolledBack(alert);
             }
@@ -732,6 +871,7 @@ async fn recover_probation_on_startup_with_ops<O: SystemOps>(
                     reason: "system booted into previous generation instead of candidate".into(),
                 };
                 let _ = save_pending_alert(data_dir, &alert);
+                clear_firewall_snapshot(data_dir);
                 clear_probation(data_dir);
                 return StartupRecovery::RolledBack(alert);
             }
@@ -748,6 +888,7 @@ async fn recover_probation_on_startup_with_ops<O: SystemOps>(
                         .await
                         .is_ok()
                     {
+                        clear_firewall_snapshot(data_dir);
                         clear_probation(data_dir);
                         return StartupRecovery::Promoted {
                             generation_id: grace_prob.generation_id,
@@ -768,6 +909,7 @@ async fn recover_probation_on_startup_with_ops<O: SystemOps>(
                 reason: format!("boot grace timeout ({boot_grace_secs}s): rebooting to default"),
             };
             let _ = save_pending_alert(data_dir, &alert);
+            clear_firewall_snapshot(data_dir);
             clear_probation(data_dir);
             let _ = ops.trigger_reboot().await;
             StartupRecovery::Rebooting
@@ -909,6 +1051,22 @@ mod tests {
             self.health_ok
         }
 
+        async fn snapshot_firewall(&self) -> FirewallSnapshot {
+            self.calls.lock().unwrap().push("fw_snapshot".into());
+            FirewallSnapshot {
+                iptables_v4: Some("*filter\nCOMMIT\n".into()),
+                ..Default::default()
+            }
+        }
+
+        async fn reset_firewall_for_rollback(
+            &self,
+            _snapshot: Option<&FirewallSnapshot>,
+            _log_fn: &(dyn Fn(&str, &str) + Send + Sync),
+        ) {
+            self.calls.lock().unwrap().push("fw_reset".into());
+        }
+
         fn active_generation(&self) -> String {
             self.active.lock().unwrap().clone()
         }
@@ -1002,11 +1160,13 @@ mod tests {
         .unwrap();
         assert_eq!(out, DeployOutcome::Promoted);
         assert!(load_probation(&dir).is_none());
+        assert!(load_firewall_snapshot(&dir).is_none());
         let calls = ops.calls.lock().unwrap().clone();
         assert_eq!(
             calls,
             vec![
                 format!("pull:{NEW_PATH}"),
+                "fw_snapshot".to_string(),
                 format!("switch:{NEW_PATH}"),
                 "probe".to_string(),
                 format!("promote:{NEW_PATH}"),
@@ -1053,7 +1213,15 @@ mod tests {
         .unwrap();
         assert!(matches!(out, DeployOutcome::RolledBack { .. }));
         assert!(load_probation(&dir).is_none());
+        assert!(load_firewall_snapshot(&dir).is_none());
         assert_eq!(ops.active_generation(), OLD_PATH);
+        let calls = ops.calls.lock().unwrap().clone();
+        let reset_idx = calls.iter().position(|c| c == "fw_reset").expect("expected fw_reset");
+        let revert_idx = calls
+            .iter()
+            .position(|c| c == &format!("switch:{OLD_PATH}"))
+            .expect("expected rollback switch");
+        assert!(reset_idx < revert_idx, "fw_reset must run before rollback switch");
         assert!(crate::config::load_pending_alert(&dir).is_some());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1096,6 +1264,14 @@ mod tests {
         .unwrap();
         assert!(matches!(out, DeployOutcome::RolledBack { .. }));
         assert!(load_probation(&dir).is_none());
+        assert!(load_firewall_snapshot(&dir).is_none());
+        let calls = ops.calls.lock().unwrap().clone();
+        let reset_idx = calls.iter().position(|c| c == "fw_reset").expect("expected fw_reset");
+        let revert_idx = calls
+            .iter()
+            .position(|c| c == &format!("switch:{OLD_PATH}"))
+            .expect("expected rollback switch");
+        assert!(reset_idx < revert_idx, "fw_reset must run before rollback switch");
         assert!(crate::config::load_pending_alert(&dir).is_some());
         let _ = fs::remove_dir_all(&dir);
     }

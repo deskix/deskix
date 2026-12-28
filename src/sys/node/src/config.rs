@@ -39,6 +39,16 @@ pub struct ProbationState {
     pub boot_id: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FirewallSnapshot {
+    #[serde(default)]
+    pub iptables_v4: Option<String>,
+    #[serde(default)]
+    pub iptables_v6: Option<String>,
+    #[serde(default)]
+    pub nft_ruleset: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PendingRollbackAlert {
     pub generation_id: String,
@@ -164,8 +174,28 @@ pub fn clear_pending_alert(data_dir: &Path) {
     let _ = fs::remove_file(data_dir.join("pending_alert.json"));
 }
 
+pub fn save_firewall_snapshot(data_dir: &Path, snap: &FirewallSnapshot) -> Result<(), String> {
+    let path = data_dir.join("firewall-snapshot.json");
+    let json = serde_json::to_string(snap).map_err(|e| e.to_string())?;
+    write_private_file(&path, json.as_bytes(), 0o600)
+}
+
+pub fn load_firewall_snapshot(data_dir: &Path) -> Option<FirewallSnapshot> {
+    let raw = fs::read_to_string(data_dir.join("firewall-snapshot.json")).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+pub fn clear_firewall_snapshot(data_dir: &Path) {
+    let _ = fs::remove_file(data_dir.join("firewall-snapshot.json"));
+}
+
 pub fn clear_node_binding(data_dir: &Path) {
-    for name in ["node.json", "probation.json", "pending_alert.json"] {
+    for name in [
+        "node.json",
+        "probation.json",
+        "pending_alert.json",
+        "firewall-snapshot.json",
+    ] {
         let _ = fs::remove_file(data_dir.join(name));
     }
 }
